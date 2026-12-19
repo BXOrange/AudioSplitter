@@ -92,3 +92,7 @@ Alle Schwellen stehen kommentiert in `config.toml`. Verwendet wird die Datei im 
 - Stücke werden mittendrin getrennt: `min_gap_s` erhöhen.
 - Pausen mit Rauschen werden nicht erkannt: `threshold_db` erhöhen, z. B. auf `-40.0`.
 - Nahtlos ineinander übergehende Stücke bleiben eine Datei.
+
+## Lizenz
+
+[MIT](LICENSE)
