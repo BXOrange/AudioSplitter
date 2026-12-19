@@ -1,4 +1,4 @@
-//! Hintergrundbetrieb für Fenster und Headless: hört im scharfen Zustand mit und speichert
+//! Hintergrundbetrieb für Fenster und Headless: hört im aktiven Zustand mit und speichert
 //! jedes Stück, sobald es zu Ende ist.
 
 use std::{
@@ -37,7 +37,7 @@ const HISTORY_LEN: usize = 200;
 pub enum Phase {
     #[default]
     Off,
-    /// Scharf, aber noch kein Ton.
+    /// Aktiv, aber noch kein Ton.
     Waiting,
     Recording,
 }
@@ -150,7 +150,7 @@ impl Engine {
         self.thread.as_ref().is_some_and(|t| !t.is_finished())
     }
 
-    /// Unscharf geschaltet, speichert aber noch das letzte Stück.
+    /// Inaktiv geschaltet, speichert aber noch das letzte Stück.
     pub fn is_stopping(&self) -> bool {
         self.is_running() && self.stop.load(Ordering::Relaxed)
     }

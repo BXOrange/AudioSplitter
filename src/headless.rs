@@ -1,4 +1,4 @@
-//! Betrieb ohne Fenster: sofort scharf, Meldungen auf der Konsole.
+//! Betrieb ohne Fenster: sofort aktiv, Meldungen auf der Konsole.
 
 use std::{
     collections::BTreeSet,

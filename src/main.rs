@@ -22,7 +22,7 @@ use clap::{Args, Parser, Subcommand};
 #[derive(Parser)]
 #[command(version, args_conflicts_with_subcommands = true)]
 struct Cli {
-    /// Ohne Fenster starten, sofort scharf, bis Strg+C
+    /// Ohne Fenster starten, sofort aktiv, bis Strg+C
     #[arg(long)]
     headless: bool,
     /// Zielordner [Standard: out_dir aus der Konfiguration]

@@ -94,7 +94,7 @@ impl LiveSplitter {
         Ok(())
     }
 
-    /// Schließt ein laufendes Stück ab, etwa beim Unscharfschalten.
+    /// Schließt ein laufendes Stück ab, etwa beim Inaktivschalten.
     pub fn finish(&mut self, config: &Config, sink: &mut impl TrackSink) -> Result<()> {
         match self.active.take() {
             Some(active) => sink.finish(self.track(&active, config), config),

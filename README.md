@@ -24,22 +24,22 @@ Das Programm liegt danach unter `target\release\audio-splitter.exe`.
 
 ## Mit Fenster
 
-`audio-splitter.exe` starten und **Scharf schalten**. Das Programm wartet dann auf Ton, nimmt ihn auf und speichert jedes Stück, sobald es zu Ende ist. Danach wartet es auf das nächste. Beim Warten wird nichts auf die Platte geschrieben.
+`audio-splitter.exe` starten und **Aktiv schalten**. Das Programm wartet dann auf Ton, nimmt ihn auf und speichert jedes Stück, sobald es zu Ende ist. Danach wartet es auf das nächste. Beim Warten wird nichts auf die Platte geschrieben.
 
 | Farbe | Zustand |
 |---|---|
 | Grau | Aus |
-| Gelb | Scharf, wartet auf Ton |
+| Gelb | Aktiv, wartet auf Ton |
 | Rot | Nimmt auf |
 
 Die Farbe zeigt auch das Symbol in der Taskleiste. Der Pegelbalken hat einen Strich bei der Stille-Schwelle: In Pausen muss der Pegel links davon liegen, bei Musik rechts.
 
-Einstellungen gelten sofort und werden in `config.toml` gespeichert. Beim Unscharfschalten oder Schließen wird ein laufendes Stück noch gespeichert.
+Einstellungen gelten sofort und werden in `config.toml` gespeichert. Beim Inaktivschalten oder Schließen wird ein laufendes Stück noch gespeichert.
 
 ## Ohne Fenster
 
 ```powershell
-# Sofort scharf, Strg+C beendet
+# Sofort aktiv, Strg+C beendet
 audio-splitter --headless
 
 # Anderer Zielordner

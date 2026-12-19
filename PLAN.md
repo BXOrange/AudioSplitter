@@ -108,11 +108,11 @@ Siehe Verifikation. Danach `cargo build --release` und eine kurze README mit Ins
 
 ### Phase 7: GUI (nachträglich ergänzt)
 - `audio-splitter-gui.exe` mit egui, die CLI bleibt unverändert.
-- Scharf schalten: auf Ton warten, aufnehmen, nach jeder Lücke sofort speichern, weiter warten (`live.rs`, `engine.rs`).
+- Aktiv schalten: auf Ton warten, aufnehmen, nach jeder Lücke sofort speichern, weiter warten (`live.rs`, `engine.rs`).
 - Anzeige von Zustand, Pegel, Titel und gespeicherten Stücken; Einstellungen gelten sofort und landen in `config.toml`.
 
 ### Phase 8: Ein Programm (nachträglich ergänzt)
-- `audio-splitter.exe` öffnet das Fenster, mit `--headless` läuft es ohne, sofort scharf bis Strg+C. Beide nutzen `engine`.
+- `audio-splitter.exe` öffnet das Fenster, mit `--headless` läuft es ohne, sofort aktiv bis Strg+C. Beide nutzen `engine`.
 - Der Befehl `record` mit dem Schnitt nach der Aufnahme entfällt. `process` bleibt, um Rohdateien nach einem Fehler zu retten.
 
 ### Phase 9: App-Auswahl (nachträglich ergänzt)

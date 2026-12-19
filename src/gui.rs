@@ -1,4 +1,4 @@
-//! Fenster zum Scharfschalten, Beobachten und Einstellen.
+//! Fenster zum Aktivschalten, Beobachten und Einstellen.
 
 use std::{
     collections::BTreeSet,
@@ -31,7 +31,7 @@ use crate::Options;
 
 const APP_NAME: &str = "Audio-Splitter";
 const GRAY: Color32 = Color32::from_rgb(128, 128, 128);
-/// Knopf zum Unscharfschalten. Rot bleibt der laufenden Aufnahme vorbehalten.
+/// Knopf zum Inaktivschalten. Rot bleibt der laufenden Aufnahme vorbehalten.
 const DARK_GRAY: Color32 = Color32::from_rgb(90, 90, 90);
 const AMBER: Color32 = Color32::from_rgb(230, 150, 20);
 const RED: Color32 = Color32::from_rgb(220, 50, 50);
@@ -123,7 +123,7 @@ impl App {
         let (color, headline) = match self.status.phase {
             Phase::Off => (GRAY, "Aus".to_owned()),
             _ if stopping => (GRAY, "Wird beendet ...".to_owned()),
-            Phase::Waiting => (AMBER, "Scharf: wartet auf Ton".to_owned()),
+            Phase::Waiting => (AMBER, "Aktiv: wartet auf Ton".to_owned()),
             Phase::Recording => (RED, format!("Nimmt auf: {}", clock(self.status.track_s))),
         };
         self.show_cover(ui);
@@ -134,7 +134,7 @@ impl App {
         });
         let detail = match (&self.status.title, self.status.phase) {
             (_, Phase::Off) => {
-                "Scharf schalten, dann beginnt die Aufnahme mit dem ersten Ton.".into()
+                "Aktiv schalten, dann beginnt die Aufnahme mit dem ersten Ton.".into()
             }
             (Some(track), _) => match &track.artist {
                 Some(artist) => format!("{artist} - {}", track.title),
@@ -157,9 +157,9 @@ impl App {
 
         let armed = self.engine.is_running();
         let (text, fill) = if armed {
-            ("Unscharf schalten", DARK_GRAY)
+            ("Inaktiv schalten", DARK_GRAY)
         } else {
-            ("Scharf schalten", GREEN)
+            ("Aktiv schalten", GREEN)
         };
         let button = Button::new(
             RichText::new(text)
@@ -426,7 +426,7 @@ impl eframe::App for App {
             self.shown_phase = self.status.phase;
             let (color, title) = match self.shown_phase {
                 Phase::Off => (GRAY, APP_NAME.to_owned()),
-                Phase::Waiting => (AMBER, format!("Scharf - {APP_NAME}")),
+                Phase::Waiting => (AMBER, format!("Aktiv - {APP_NAME}")),
                 Phase::Recording => (RED, format!("Nimmt auf - {APP_NAME}")),
             };
             ctx.send_viewport_cmd(ViewportCommand::Title(title));
