@@ -20,8 +20,10 @@ fn main() -> anyhow::Result<()> {
     }
     let bytes: Vec<u8> = bytes.into();
     let peak = bytes
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]).abs())
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b).abs())
         .fold(0.0f32, f32::max);
     let frames = bytes.len() / 4 / CHANNELS as usize;
     println!("Format:  f32, {CHANNELS} Kanäle, {} Hz", stream.sample_rate);

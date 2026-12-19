@@ -2,3 +2,6 @@
 
 pub mod config;
 pub mod recorder;
+pub mod silence;
+pub mod splitter;
+pub mod tagger;
