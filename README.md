@@ -22,6 +22,23 @@ cargo build --release
 
 Das Programm liegt danach unter `target\release\audio-splitter.exe`.
 
+### macOS (in Arbeit)
+
+Unter macOS kann das Programm noch **nicht aufnehmen**. Der Stand dient der Entwicklung und liegt auf dem Branch `crossplatform`. Auf einem Mac getestet ist er noch nicht.
+
+Voraussetzungen: Rust, [Homebrew](https://brew.sh) und die Xcode Command Line Tools (`xcode-select --install`). Für die geplante Aufnahme wird macOS 14.2 oder neuer nötig sein.
+
+```sh
+brew install ffmpeg
+git clone https://github.com/BXOrange/AudioSplitter
+cd AudioSplitter
+git switch crossplatform
+cargo test
+cargo run
+```
+
+Das Fenster sollte sich öffnen. Beim Aktivschalten erscheint die Meldung, dass die Aufnahme noch nicht umgesetzt ist. Die offenen Schritte stehen in [src/platform/macos/mod.rs](src/platform/macos/mod.rs).
+
 ## Mit Fenster
 
 `audio-splitter.exe` starten und **Aktiv schalten**. Das Programm wartet dann auf Ton, nimmt ihn auf und speichert jedes Stück, sobald es zu Ende ist. Danach wartet es auf das nächste. Beim Warten wird nichts auf die Platte geschrieben.
