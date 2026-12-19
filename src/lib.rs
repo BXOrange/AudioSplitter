@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod metadata;
+pub mod pipeline;
 pub mod recorder;
 pub mod silence;
 pub mod splitter;
