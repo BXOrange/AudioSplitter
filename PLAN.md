@@ -111,6 +111,10 @@ Siehe Verifikation. Danach `cargo build --release` und eine kurze README mit Ins
 - Scharf schalten: auf Ton warten, aufnehmen, nach jeder Lücke sofort speichern, weiter warten (`live.rs`, `engine.rs`).
 - Anzeige von Zustand, Pegel, Titel und gespeicherten Stücken; Einstellungen gelten sofort und landen in `config.toml`.
 
+### Phase 8: Ein Programm (nachträglich ergänzt)
+- `audio-splitter.exe` öffnet das Fenster, mit `--headless` läuft es ohne, sofort scharf bis Strg+C. Beide nutzen `engine`.
+- Der Befehl `record` mit dem Schnitt nach der Aufnahme entfällt. `process` bleibt, um Rohdateien nach einem Fehler zu retten.
+
 ## Verifikation
 
 1. **Automatisch:** `cargo test` und clippy ohne Fehler. `tests/pipeline.rs` baut 3 × 20 s Ton mit 3 s Stille und erwartet drei getaggte MP3s von je ca. 20–21 s.

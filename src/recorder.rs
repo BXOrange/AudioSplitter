@@ -2,8 +2,6 @@
 
 use std::{
     collections::VecDeque,
-    fs::File,
-    io::{BufWriter, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
@@ -174,55 +172,6 @@ pub fn local_timestamp() -> String {
 fn padding_frames(elapsed: Duration, written: u64, sr: u32) -> u64 {
     let target = elapsed.saturating_sub(PADDING_MARGIN).as_secs_f64() * f64::from(sr);
     (target as u64).saturating_sub(written)
-}
-
-/// Nimmt nach `raw` auf, bis `stop` gesetzt wird. `started` benennt Fallback-Titel.
-pub fn record(
-    raw: &Path,
-    started: String,
-    stop: &AtomicBool,
-    smtc_poll: Duration,
-) -> Result<RecordingMeta> {
-    let stream = LoopbackStream::open()?;
-    let sr = stream.sample_rate;
-    let mut meta = RecordingMeta {
-        sample_rate: sr,
-        channels: CHANNELS,
-        started,
-        timeline: Timeline::default(),
-    };
-    // Schon jetzt speichern, damit die Rohdatei auch nach einem Absturz nutzbar ist.
-    meta.save(raw)?;
-    let file = File::create(raw)
-        .with_context(|| format!("{} kann nicht angelegt werden", raw.display()))?;
-    let mut file = BufWriter::new(file);
-
-    let frames = Arc::new(AtomicU64::new(0));
-    let timeline = Arc::new(Mutex::new(Timeline::default()));
-    let finished = Arc::new(AtomicBool::new(false));
-    spawn_smtc_poller(smtc_poll, sr, &frames, &timeline, &finished);
-
-    let captured = stream.capture(&frames, stop, |bytes| {
-        file.write_all(bytes)
-            .context("Aufnahme kann nicht geschrieben werden")
-    });
-    finished.store(true, Ordering::Relaxed);
-    file.flush()
-        .context("Aufnahme kann nicht gespeichert werden")?;
-    // Der Abfrage-Thread wird nicht abgewartet: SMTC kann bei einer hängenden
-    // App blockieren, die bisherigen Titel liegen trotzdem vor.
-    meta.timeline = timeline
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
-    meta.save(raw)?;
-    if let Err(err) = captured {
-        if frames.load(Ordering::Relaxed) == 0 {
-            return Err(err);
-        }
-        eprintln!("Aufnahme vorzeitig beendet: {err:#}");
-    }
-    Ok(meta)
 }
 
 pub(crate) fn spawn_smtc_poller(

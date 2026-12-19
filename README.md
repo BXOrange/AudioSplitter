@@ -20,11 +20,11 @@ In einem neuen Terminal:
 cargo build --release
 ```
 
-Danach liegen unter `target\release` zwei Programme: `audio-splitter-gui.exe` mit Fenster und `audio-splitter.exe` für die Kommandozeile.
+Das Programm liegt danach unter `target\release\audio-splitter.exe`.
 
-## Fenster
+## Mit Fenster
 
-`audio-splitter-gui.exe` starten und **Scharf schalten**. Das Programm wartet dann auf Ton, nimmt ihn auf und speichert jedes Stück, sobald es zu Ende ist. Danach wartet es auf das nächste. Beim Warten wird nichts auf die Platte geschrieben.
+`audio-splitter.exe` starten und **Scharf schalten**. Das Programm wartet dann auf Ton, nimmt ihn auf und speichert jedes Stück, sobald es zu Ende ist. Danach wartet es auf das nächste. Beim Warten wird nichts auf die Platte geschrieben.
 
 | Farbe | Zustand |
 |---|---|
@@ -34,23 +34,33 @@ Danach liegen unter `target\release` zwei Programme: `audio-splitter-gui.exe` mi
 
 Die Farbe zeigt auch das Symbol in der Taskleiste. Der Pegelbalken hat einen Strich bei der Stille-Schwelle: In Pausen muss der Pegel links davon liegen, bei Musik rechts.
 
-Einstellungen gelten sofort und werden in `config.toml` gespeichert. Verwendet wird die Datei im aktuellen Ordner, sonst die neben dem Programm. Beim Unscharfschalten oder Schließen wird ein laufendes Stück noch gespeichert.
+Einstellungen gelten sofort und werden in `config.toml` gespeichert. Beim Unscharfschalten oder Schließen wird ein laufendes Stück noch gespeichert.
 
-## Kommandozeile
+## Ohne Fenster
 
 ```powershell
-# Aufnehmen, Strg+C beendet und startet die Verarbeitung
-audio-splitter record --out .\aufnahmen
+# Sofort scharf, Strg+C beendet
+audio-splitter --headless
 
-# Titel selbst vorgeben, eine Zeile pro Stück: "Interpret - Titel" oder "Titel"
-audio-splitter record --manual-titles titel.txt
-
-# Rohaufnahme behalten und mit anderen Schwellen erneut schneiden
-audio-splitter record --keep-raw
-audio-splitter process ".\aufnahmen\aufnahme 2026-01-31 20-15-00.f32" --config andere.toml
+# Anderer Zielordner
+audio-splitter --headless --out D:\Musik
 ```
 
-Während der Aufnahme alle anderen Tonquellen stummschalten, auch Systemklänge. Die Rohaufnahme braucht etwa 1,4 GB pro Stunde (im Fenster nur das laufende Stück) und wird nach erfolgreicher Verarbeitung gelöscht.
+Strg+C speichert ein laufendes Stück noch. Wird stattdessen das Konsolenfenster geschlossen, bleibt davon nur die Rohdatei übrig.
+
+## Weitere Angaben
+
+```powershell
+# Titel selbst vorgeben, eine Zeile pro Stück: "Interpret - Titel" oder "Titel"
+audio-splitter --manual-titles titel.txt
+
+# Übrig gebliebene Rohaufnahme schneiden, etwa nach einem Absturz
+audio-splitter process ".\aufnahmen\aufnahme 2026-01-31 20-15-00.f32"
+```
+
+`--manual-titles` und `--config` gehen mit und ohne Fenster.
+
+Während der Aufnahme alle anderen Tonquellen stummschalten, auch Systemklänge. Das laufende Stück liegt als Rohaufnahme im Zielordner (etwa 1,4 GB pro Stunde) und wird nach dem Speichern als MP3 gelöscht.
 
 ## Titel
 
@@ -58,7 +68,7 @@ Die Titel kommen aus der Windows-Mediensteuerung. Zeigt das Lautstärke-Flyout b
 
 ## Einstellungen
 
-Alle Schwellen stehen kommentiert in `config.toml`. Auf der Kommandozeile wird die Datei aus dem aktuellen Ordner gelesen oder per `--config` angegeben.
+Alle Schwellen stehen kommentiert in `config.toml`. Verwendet wird die Datei im aktuellen Ordner, sonst die neben dem Programm, oder die mit `--config` angegebene.
 
 - Stücke werden mittendrin getrennt: `min_gap_s` erhöhen.
 - Pausen mit Rauschen werden nicht erkannt: `threshold_db` erhöhen, z. B. auf `-40.0`.

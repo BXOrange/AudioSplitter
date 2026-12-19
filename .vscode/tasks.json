@@ -1,0 +1,16 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "cargo build",
+      "type": "process",
+      "command": "cargo",
+      "args": ["build"],
+      "options": {
+        "env": { "PATH": "${env:USERPROFILE}\\.cargo\\bin;${env:PATH}" }
+      },
+      "problemMatcher": ["$rustc"],
+      "group": { "kind": "build", "isDefault": true }
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-//! Hintergrundbetrieb für die GUI: hört im scharfen Zustand mit und speichert
+//! Hintergrundbetrieb für Fenster und Headless: hört im scharfen Zustand mit und speichert
 //! jedes Stück, sobald es zu Ende ist.
 
 use std::{
@@ -66,11 +66,14 @@ pub struct Status {
     pub encoding: usize,
     /// Neueste zuletzt.
     pub history: Vec<HistoryEntry>,
+    /// Alle bisher abgeschlossenen Stücke, auch die aus `history` verdrängten.
+    pub completed: usize,
     pub error: Option<String>,
 }
 
 impl Status {
     fn add(&mut self, seconds: f64, outcome: Outcome) {
+        self.completed += 1;
         self.history.push(HistoryEntry { seconds, outcome });
         let excess = self.history.len().saturating_sub(HISTORY_LEN);
         self.history.drain(..excess);
@@ -82,6 +85,8 @@ struct Shared {
     config: Mutex<Config>,
     /// Bezugsordner für ein relatives `out_dir`.
     base: PathBuf,
+    /// Titel in Reihenfolge der Stücke, mit Vorrang vor SMTC.
+    manual: Vec<TrackInfo>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -105,12 +110,15 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new(config: Config, base: PathBuf) -> Self {
+    /// Ein relatives `out_dir` bezieht sich auf den Ordner von `config_path`.
+    pub fn new(config: Config, config_path: &Path, manual: Vec<TrackInfo>) -> Self {
+        let base = config_path.parent().unwrap_or(Path::new("")).to_owned();
         Self {
             shared: Arc::new(Shared {
                 status: Mutex::default(),
                 config: Mutex::new(config),
                 base,
+                manual,
             }),
             stop: Arc::default(),
             thread: None,
@@ -323,7 +331,9 @@ impl TrackSink for TrackWriter {
         }
 
         self.number += 1;
-        let title = self.titles.next(&track.segment, &lock(&self.timeline));
+        let reported = self.titles.next(&track.segment, &lock(&self.timeline));
+        let manual = self.shared.manual.get(self.number as usize - 1).cloned();
+        let title = manual.or(reported);
         if title.is_some() {
             // Damit `process` den Titel kennt, falls das Kodieren scheitert.
             meta.timeline.record(0.0, title.clone());
@@ -388,6 +398,12 @@ impl Job {
     }
 }
 
+/// Dauer als `m:ss`.
+pub fn clock(seconds: f64) -> String {
+    let total = seconds as u64;
+    format!("{}:{:02}", total / 60, total % 60)
+}
+
 fn remove_raw(raw: &Path) -> Result<()> {
     std::fs::remove_file(raw)
         .and_then(|()| std::fs::remove_file(RecordingMeta::path_for(raw)))
@@ -401,8 +417,14 @@ mod tests {
     const SR: u32 = 8_000;
 
     /// Speist Abschnitte `(Dauer, Amplitude)` ein und wartet auf das Kodieren.
-    fn run(config: Config, base: &Path, parts: &[(u32, f32)], timeline: Timeline) -> Status {
-        let shared = Engine::new(config.clone(), base.to_owned()).shared;
+    fn run(
+        config: Config,
+        base: &Path,
+        parts: &[(u32, f32)],
+        timeline: Timeline,
+        manual: Vec<TrackInfo>,
+    ) -> Status {
+        let shared = Engine::new(config.clone(), &base.join("config.toml"), manual).shared;
         let (jobs, queue) = mpsc::channel::<Job>();
         let mut writer = TrackWriter::new(shared.clone(), jobs);
         writer.sample_rate = SR;
@@ -431,9 +453,10 @@ mod tests {
         };
         let mut timeline = Timeline::default();
         timeline.record(0.0, Some(TrackInfo::from_title("Eins")));
-        let status = run(config, dir.path(), PARTS, timeline);
+        let status = run(config, dir.path(), PARTS, timeline, vec![]);
 
         assert_eq!(status.encoding, 0);
+        assert_eq!(status.completed, 3);
         let names: Vec<_> = status
             .history
             .iter()
@@ -457,6 +480,23 @@ mod tests {
     }
 
     #[test]
+    fn manual_titles_come_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            min_segment_s: 2.0,
+            ..Config::default()
+        };
+        let mut timeline = Timeline::default();
+        timeline.record(0.0, Some(TrackInfo::from_title("SMTC 1")));
+        timeline.record(8.0, Some(TrackInfo::from_title("SMTC 2")));
+        let manual = vec![TrackInfo::from_title("Eigener")];
+        run(config, dir.path(), PARTS, timeline, manual);
+        let out = dir.path().join("aufnahmen");
+        assert!(out.join("Eigener.mp3").exists());
+        assert!(out.join("SMTC 2.mp3").exists());
+    }
+
+    #[test]
     fn failed_encoding_keeps_the_raw_recording() {
         let dir = tempfile::tempdir().unwrap();
         let config = Config {
@@ -464,7 +504,7 @@ mod tests {
             ffmpeg_path: "gibt-es-nicht".into(),
             ..Config::default()
         };
-        let status = run(config, dir.path(), &PARTS[..2], Timeline::default());
+        let status = run(config, dir.path(), &PARTS[..2], Timeline::default(), vec![]);
         assert!(matches!(status.history[0].outcome, Outcome::Failed(_)));
         assert_eq!(dir.path().join("aufnahmen").read_dir().unwrap().count(), 2);
     }

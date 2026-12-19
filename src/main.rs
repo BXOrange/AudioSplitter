@@ -1,48 +1,45 @@
-use std::{
-    path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
-};
+//! Ein Programm, zwei Betriebsarten: mit Fenster oder mit `--headless` ohne.
+
+mod gui;
+mod headless;
+
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use audio_splitter::{
     config::Config,
+    engine::Engine,
     pipeline::{parse_titles, process},
-    recorder::{self, RecordingMeta},
+    recorder::RecordingMeta,
     splitter::check_ffmpeg,
-    tagger::{TrackInfo, unique_path},
 };
 use clap::{Args, Parser, Subcommand};
 
 /// Nimmt die Systemausgabe auf, schneidet an Stille und speichert getaggte MP3s.
+///
+/// Ohne Angaben öffnet sich das Fenster.
 #[derive(Parser)]
-#[command(version)]
+#[command(version, args_conflicts_with_subcommands = true)]
 struct Cli {
+    /// Ohne Fenster starten, sofort scharf, bis Strg+C
+    #[arg(long)]
+    headless: bool,
+    /// Zielordner [Standard: out_dir aus der Konfiguration]
+    #[arg(long, value_name = "ORDNER", requires = "headless")]
+    out: Option<PathBuf>,
+    #[command(flatten)]
+    options: Options,
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Aufnehmen bis Strg+C, danach schneiden und taggen
-    Record {
-        /// Zielordner [Standard: out_dir aus der Konfiguration]
-        #[arg(long)]
-        out: Option<PathBuf>,
-        /// Rohaufnahme nach der Verarbeitung behalten
-        #[arg(long)]
-        keep_raw: bool,
-        #[command(flatten)]
-        options: Options,
-    },
-    /// Eine vorhandene Rohaufnahme (.f32) erneut verarbeiten
+    /// Eine übrig gebliebene Rohaufnahme (.f32) schneiden und taggen
     Process {
         raw: PathBuf,
         /// Zielordner [Standard: Ordner der Rohaufnahme]
-        #[arg(long)]
+        #[arg(long, value_name = "ORDNER")]
         out: Option<PathBuf>,
         #[command(flatten)]
         options: Options,
@@ -54,84 +51,54 @@ struct Options {
     /// Textdatei mit einem Titel pro Zeile: "Interpret - Titel" oder "Titel"
     #[arg(long, value_name = "DATEI")]
     manual_titles: Option<PathBuf>,
-    /// Konfigurationsdatei [Standard: config.toml im aktuellen Ordner]
+    /// Konfiguration [Standard: config.toml im aktuellen Ordner, sonst neben dem Programm]
     #[arg(long, value_name = "DATEI")]
     config: Option<PathBuf>,
 }
 
 impl Options {
-    /// Lädt alles vorab, damit Fehler vor der Aufnahme auffallen.
-    fn load(&self) -> Result<(Config, Vec<TrackInfo>)> {
-        let config = Config::load(self.config.as_deref())?;
-        check_ffmpeg(&config.ffmpeg_path)?;
-        let titles = match &self.manual_titles {
-            Some(path) => parse_titles(
-                &std::fs::read_to_string(path)
-                    .with_context(|| format!("{} kann nicht gelesen werden", path.display()))?,
-            ),
-            None => Vec::new(),
+    fn titles(&self) -> Result<Vec<audio_splitter::tagger::TrackInfo>> {
+        let Some(path) = &self.manual_titles else {
+            return Ok(Vec::new());
         };
-        Ok((config, titles))
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("{} kann nicht gelesen werden", path.display()))?;
+        Ok(parse_titles(&text))
     }
 }
 
 fn main() -> Result<()> {
-    match Cli::parse().command {
-        Command::Record {
-            out,
-            keep_raw,
-            options,
-        } => {
-            let (config, titles) = options.load()?;
-            let out = out.unwrap_or_else(|| PathBuf::from(&config.out_dir));
-            record(&out, keep_raw, &config, &titles)
+    let cli = Cli::parse();
+    match cli.command {
+        Some(Command::Process { raw, out, options }) => process_raw(&raw, out, &options),
+        None if cli.headless => {
+            headless::ensure_console();
+            let (mut config, path) = Config::locate(cli.options.config.as_deref())?;
+            if let Some(out) = cli.out {
+                // Angaben auf der Kommandozeile gelten ab dem aktuellen Ordner.
+                config.out_dir = std::path::absolute(out)?.to_string_lossy().into_owned();
+            }
+            headless::run(Engine::new(config, &path, cli.options.titles()?))
         }
-        Command::Process { raw, out, options } => {
-            let (config, titles) = options.load()?;
-            let meta = RecordingMeta::load(&raw)?;
-            let out = out.unwrap_or_else(|| raw.parent().unwrap_or(Path::new("")).to_owned());
-            report(&process(&raw, &meta, &out, &config, &titles)?);
+        None => {
+            gui::detach_console();
+            gui::show_error(gui::run(&cli.options));
             Ok(())
         }
     }
 }
 
-fn record(out: &Path, keep_raw: bool, config: &Config, titles: &[TrackInfo]) -> Result<()> {
-    std::fs::create_dir_all(out)
-        .with_context(|| format!("{} kann nicht angelegt werden", out.display()))?;
-    let stop = Arc::new(AtomicBool::new(false));
-    let handler_stop = stop.clone();
-    ctrlc::set_handler(move || {
-        // Das zweite Strg+C bricht die Verarbeitung ab, die Rohdatei bleibt erhalten.
-        if handler_stop.swap(true, Ordering::Relaxed) {
-            std::process::exit(130);
-        }
-    })?;
-
-    let started = recorder::local_timestamp();
-    let raw = unique_path(out, &format!("aufnahme {started}"), "f32");
-    println!("Aufnahme läuft, Strg+C beendet sie.");
-    let poll = Duration::from_millis(config.smtc_poll_ms);
-    let meta = recorder::record(&raw, started, &stop, poll)?;
-
-    println!("Verarbeitung läuft ...");
-    let kept = || format!("Die Rohaufnahme bleibt erhalten: {}", raw.display());
-    let outputs = process(&raw, &meta, out, config, titles).with_context(kept)?;
-    report(&outputs);
-    if keep_raw || outputs.is_empty() {
-        println!("{}", kept());
-    } else {
-        std::fs::remove_file(&raw)?;
-        std::fs::remove_file(RecordingMeta::path_for(&raw))?;
-    }
-    Ok(())
-}
-
-fn report(outputs: &[PathBuf]) {
+fn process_raw(raw: &Path, out: Option<PathBuf>, options: &Options) -> Result<()> {
+    let (config, _) = Config::locate(options.config.as_deref())?;
+    check_ffmpeg(&config.ffmpeg_path)?;
+    let meta = RecordingMeta::load(raw)?;
+    let out = out.unwrap_or_else(|| raw.parent().unwrap_or(Path::new("")).to_owned());
+    let outputs = process(raw, &meta, &out, &config, &options.titles()?)?;
     if outputs.is_empty() {
         println!("Kein Segment gefunden, das lang genug ist (siehe min_segment_s).");
     }
     for path in outputs {
         println!("{}", path.display());
     }
+    Ok(())
 }

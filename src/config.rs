@@ -1,6 +1,6 @@
 //! Einstellungen aus `config.toml`. Fehlende Einträge erhalten Standardwerte.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -37,15 +37,26 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Lädt die angegebene Datei. Ohne Angabe wird `config.toml` im aktuellen
-    /// Ordner verwendet, falls vorhanden, sonst die Standardwerte.
-    pub fn load(path: Option<&Path>) -> Result<Self> {
-        let default_path = Path::new("config.toml");
-        let path = match path {
-            Some(path) => path,
-            None if default_path.exists() => default_path,
-            None => return Ok(Self::default()),
+    /// Lädt die Konfiguration und liefert auch ihren Pfad. Ohne Angabe gilt
+    /// `config.toml` im aktuellen Ordner, sonst die neben dem Programm. Fehlt
+    /// auch diese, gelten die Standardwerte.
+    pub fn locate(path: Option<&Path>) -> Result<(Self, PathBuf)> {
+        if let Some(path) = path {
+            return Ok((Self::load(path)?, std::path::absolute(path)?));
+        }
+        let mut path = std::env::current_dir()?.join("config.toml");
+        if !path.exists() {
+            path = std::env::current_exe()?.with_file_name("config.toml");
+        }
+        let config = if path.exists() {
+            Self::load(&path)?
+        } else {
+            Self::default()
         };
+        Ok((config, path))
+    }
+
+    fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("{} kann nicht gelesen werden", path.display()))?;
         Self::parse(&text).with_context(|| format!("{} ist ungültig", path.display()))
@@ -63,7 +74,7 @@ impl Config {
         let text = |value: &str| Value::String(value.into());
         format!(
             "\
-# Zielordner, relativ zum aktuellen Ordner (GUI: zum Ordner dieser Datei)
+# Zielordner, relativ zum Ordner dieser Datei
 out_dir = {}
 # Pegel unterhalb dieser Schwelle gilt als Stille (dBFS, RMS pro Block)
 threshold_db = {}

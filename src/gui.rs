@@ -1,21 +1,20 @@
 //! Fenster zum Scharfschalten, Beobachten und Einstellen.
-#![windows_subsystem = "windows"]
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Result, anyhow};
 use audio_splitter::{
     config::Config,
-    engine::{Engine, Outcome, Phase, Status},
+    engine::{Engine, Outcome, Phase, Status, clock},
+    tagger::TrackInfo,
 };
 use eframe::egui::{
     self, Align, Button, CentralPanel, CollapsingHeader, Color32, Grid, IconData, Layout, RichText,
     ScrollArea, Sense, Slider, Stroke, Ui, ViewportBuilder, ViewportCommand, pos2, vec2,
 };
+use windows::Win32::System::Console::FreeConsole;
+
+use crate::Options;
 
 const APP_NAME: &str = "Audio-Splitter";
 const GRAY: Color32 = Color32::from_rgb(128, 128, 128);
@@ -27,8 +26,16 @@ const GREEN: Color32 = Color32::from_rgb(50, 160, 90);
 /// Unteres Ende der Pegelanzeige in dBFS.
 const METER_MIN_DB: f64 = -80.0;
 
-fn main() {
-    if let Err(err) = start() {
+/// Löst das Programm vom Terminal, damit ein Strg+C dort nicht das Fenster
+/// mitten in der Aufnahme beendet. Vor Windows 11 24H2 schließt das auch die
+/// beim Doppelklick geöffnete Konsole.
+pub fn detach_console() {
+    // Ohne Konsole schlägt der Aufruf fehl. Dann ist nichts zu tun.
+    let _ = unsafe { FreeConsole() };
+}
+
+pub fn show_error(result: Result<()>) {
+    if let Err(err) = result {
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
             .set_title(APP_NAME)
@@ -37,13 +44,9 @@ fn main() {
     }
 }
 
-fn start() -> Result<()> {
-    let config_path = config_path()?;
-    let config = if config_path.exists() {
-        Config::load(Some(&config_path))?
-    } else {
-        Config::default()
-    };
+pub fn run(arguments: &Options) -> Result<()> {
+    let (config, config_path) = Config::locate(arguments.config.as_deref())?;
+    let titles = arguments.titles()?;
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_inner_size([520.0, 640.0])
@@ -51,18 +54,9 @@ fn start() -> Result<()> {
             .with_icon(icon(GRAY)),
         ..Default::default()
     };
-    let app = App::new(config, config_path);
+    let app = App::new(config, config_path, titles);
     eframe::run_native(APP_NAME, options, Box::new(|_| Ok(Box::new(app))))
         .map_err(|err| anyhow!("Das Fenster kann nicht geöffnet werden: {err}"))
-}
-
-/// `config.toml` im aktuellen Ordner, sonst neben dem Programm.
-fn config_path() -> Result<PathBuf> {
-    let local = std::env::current_dir()?.join("config.toml");
-    if local.exists() {
-        return Ok(local);
-    }
-    Ok(std::env::current_exe()?.with_file_name("config.toml"))
 }
 
 struct App {
@@ -77,10 +71,9 @@ struct App {
 }
 
 impl App {
-    fn new(config: Config, config_path: PathBuf) -> Self {
-        let base = config_path.parent().unwrap_or(Path::new("")).to_owned();
+    fn new(config: Config, config_path: PathBuf, titles: Vec<TrackInfo>) -> Self {
         Self {
-            engine: Engine::new(config.clone(), base),
+            engine: Engine::new(config.clone(), &config_path, titles),
             config,
             config_path,
             unsaved: false,
@@ -349,11 +342,6 @@ impl eframe::App for App {
         // Ein laufendes Stück noch zu Ende speichern.
         self.engine.shutdown();
     }
-}
-
-fn clock(seconds: f64) -> String {
-    let total = seconds as u64;
-    format!("{}:{:02}", total / 60, total % 60)
 }
 
 /// Ausgefüllter Kreis als Fenster- und Taskleistensymbol.

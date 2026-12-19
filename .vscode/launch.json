@@ -1,0 +1,23 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Fenster",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "preLaunchTask": "cargo build",
+      "program": "${workspaceFolder}/target/debug/audio-splitter.exe",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Headless",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "preLaunchTask": "cargo build",
+      "program": "${workspaceFolder}/target/debug/audio-splitter.exe",
+      "args": ["--headless"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    }
+  ]
+}

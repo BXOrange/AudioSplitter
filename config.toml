@@ -1,4 +1,4 @@
-# Zielordner, relativ zum aktuellen Ordner (GUI: zum Ordner dieser Datei)
+# Zielordner, relativ zum Ordner dieser Datei
 out_dir = "aufnahmen"
 # Pegel unterhalb dieser Schwelle gilt als Stille (dBFS, RMS pro Block)
 threshold_db = -45.0
