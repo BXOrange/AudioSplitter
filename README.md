@@ -40,7 +40,7 @@ Während der Aufnahme alle anderen Tonquellen stummschalten, auch Systemklänge.
 
 ## Titel
 
-Die Titel kommen aus der Windows-Mediensteuerung. Zeigt das Lautstärke-Flyout beim Abspielen keinen Titel an, liefert die App keine Daten. Das Stück heißt dann `Track 01 <Startzeit>`, ebenso wenn sich der Titel seit dem vorherigen Stück nicht geändert hat.
+Die Titel kommen aus der Windows-Mediensteuerung. Zeigt das Lautstärke-Flyout beim Abspielen keinen Titel an, liefert die App keine Daten. Titel angehaltener Apps werden ignoriert. Das Stück heißt dann `Track 01 <Startzeit>`, ebenso wenn sich der Titel seit dem vorherigen Stück nicht geändert hat.
 
 ## Einstellungen
 

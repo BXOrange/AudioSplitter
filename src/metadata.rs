@@ -2,14 +2,17 @@
 
 use serde::{Deserialize, Serialize};
 use windows::{
-    Media::Control::GlobalSystemMediaTransportControlsSessionManager as SessionManager,
+    Media::Control::{
+        GlobalSystemMediaTransportControlsSessionManager as SessionManager,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
+    },
     core::HSTRING,
 };
 
 use crate::{splitter::Segment, tagger::TrackInfo};
 
 pub trait MetadataSource {
-    /// Aktuell gemeldeter Titel. Fehler und fehlende Sessions ergeben `None`.
+    /// Titel der laufenden Wiedergabe. Fehler und fehlende Sessions ergeben `None`.
     fn current(&self) -> Option<TrackInfo>;
 }
 
@@ -28,6 +31,11 @@ impl SmtcSource {
 impl MetadataSource for SmtcSource {
     fn current(&self) -> Option<TrackInfo> {
         let session = self.manager.GetCurrentSession().ok()?;
+        // Eine pausierte App meldet ihren Titel weiter, er gehört aber nicht zur Aufnahme.
+        let status = session.GetPlaybackInfo().ok()?.PlaybackStatus().ok()?;
+        if status != PlaybackStatus::Playing {
+            return None;
+        }
         let properties = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
         let text = |value: windows::core::Result<HSTRING>| {
             let value = value.ok()?.to_string_lossy().trim().to_owned();

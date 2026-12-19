@@ -17,5 +17,5 @@ Das Tool nimmt nur auf, was auf dem eigenen Rechner ausgegeben wird, und ist fü
 ## Hinweise
 
 - `windows` bleibt auf der Version, die `wasapi` verwendet (derzeit 0.62), sonst wird die Crate doppelt gebaut.
-- Loopback liefert womöglich keine Pakete, wenn nichts abgespielt wird. Der Recorder füllt solche Pausen mit Nullen.
+- Loopback liefert keine Pakete, wenn keine App einen Audiostream offen hat (gemessen). Der Recorder füllt solche Pausen mit Nullen.
 - Tests, die kodieren, brauchen ffmpeg im PATH.
