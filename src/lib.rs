@@ -5,6 +5,7 @@ pub mod capture;
 pub mod config;
 pub mod cover;
 pub mod engine;
+pub mod i18n;
 pub mod live;
 pub mod metadata;
 pub mod mixer;

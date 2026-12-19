@@ -18,6 +18,7 @@ pub use crate::platform::{LoopbackStream, local_timestamp};
 use crate::{
     metadata::{MetadataSource, Timeline},
     platform::{self, TitleSource},
+    tr,
 };
 
 pub const CHANNELS: u16 = 2;
@@ -44,15 +45,26 @@ impl RecordingMeta {
 
     pub fn load(raw: &Path) -> Result<Self> {
         let path = Self::path_for(raw);
-        let text = std::fs::read_to_string(&path)
-            .with_context(|| format!("{} kann nicht gelesen werden", path.display()))?;
-        serde_json::from_str(&text).with_context(|| format!("{} ist ungültig", path.display()))
+        let text = std::fs::read_to_string(&path).with_context(|| {
+            tr!(
+                "Cannot read {}",
+                "{} kann nicht gelesen werden",
+                path.display()
+            )
+        })?;
+        serde_json::from_str(&text)
+            .with_context(|| tr!("{} is invalid", "{} ist ungültig", path.display()))
     }
 
     pub fn save(&self, raw: &Path) -> Result<()> {
         let path = Self::path_for(raw);
-        std::fs::write(&path, serde_json::to_string_pretty(self)?)
-            .with_context(|| format!("{} kann nicht geschrieben werden", path.display()))
+        std::fs::write(&path, serde_json::to_string_pretty(self)?).with_context(|| {
+            tr!(
+                "Cannot write {}",
+                "{} kann nicht geschrieben werden",
+                path.display()
+            )
+        })
     }
 }
 
@@ -77,7 +89,13 @@ pub(crate) fn spawn_title_poller(
         let source = match TitleSource::new(Box::new(selected)) {
             Ok(source) => source,
             Err(err) => {
-                eprintln!("Titelabfrage nicht verfügbar: {err:#}");
+                eprintln!(
+                    "{}",
+                    tr!(
+                        "Titles are not available: {err:#}",
+                        "Titelabfrage nicht verfügbar: {err:#}"
+                    )
+                );
                 return;
             }
         };

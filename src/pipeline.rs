@@ -15,6 +15,7 @@ use crate::{
     silence::{Gap, GapFinder},
     splitter::{Segment, encode_mp3, plan_segments},
     tagger::{Tags, TrackInfo, unique_path, write_tags},
+    tr,
 };
 
 /// Schneidet, kodiert und taggt `raw`. Titel aus `manual` haben Vorrang vor SMTC.
@@ -26,8 +27,13 @@ pub fn process(
     config: &Config,
     manual: &[TrackInfo],
 ) -> Result<Vec<PathBuf>> {
-    std::fs::create_dir_all(out)
-        .with_context(|| format!("{} kann nicht angelegt werden", out.display()))?;
+    std::fs::create_dir_all(out).with_context(|| {
+        tr!(
+            "Cannot create {}",
+            "{} kann nicht angelegt werden",
+            out.display()
+        )
+    })?;
     let (gaps, total_s) = analyze(raw, meta, config)?;
     let segments = plan_segments(&gaps, total_s, config.min_segment_s, config.keep_silence_s);
     let titles = assign_titles(&segments, &meta.timeline);
@@ -86,8 +92,13 @@ pub fn export(
 
 /// Sucht Lücken blockweise, damit lange Aufnahmen nicht in den Speicher müssen.
 fn analyze(raw: &Path, meta: &RecordingMeta, config: &Config) -> Result<(Vec<Gap>, f64)> {
-    let file =
-        File::open(raw).with_context(|| format!("{} kann nicht geöffnet werden", raw.display()))?;
+    let file = File::open(raw).with_context(|| {
+        tr!(
+            "Cannot open {}",
+            "{} kann nicht geöffnet werden",
+            raw.display()
+        )
+    })?;
     let mut reader = BufReader::new(file);
     let mut finder = GapFinder::new(
         meta.channels,

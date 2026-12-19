@@ -12,7 +12,7 @@ use windows::Win32::{
     },
 };
 
-use crate::apps::Process;
+use crate::{apps::Process, tr};
 
 /// Einheitliche Schreibweise: `Spotify` und `spotify.EXE` werden `spotify.exe`.
 pub fn normalize(name: &str) -> String {
@@ -33,8 +33,10 @@ pub fn display_name(name: &str) -> &str {
 pub fn processes() -> Result<Vec<Process>> {
     let mut found = Vec::new();
     unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
-            .context("Laufende Anwendungen können nicht ermittelt werden")?;
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).context(tr!(
+            "Cannot list the running applications",
+            "Laufende Anwendungen können nicht ermittelt werden"
+        ))?;
         let mut entry = PROCESSENTRY32W {
             dwSize: size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()

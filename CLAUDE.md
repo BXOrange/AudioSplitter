@@ -1,31 +1,33 @@
 # audio-splitter
 
-Nimmt die Systemausgabe per WASAPI-Loopback auf, schneidet an Stille, kodiert zu MP3 und taggt mit Titeln aus der Windows-Mediensteuerung (SMTC). Plan und Phasen: `PLAN.md`.
+Records the system output via WASAPI loopback, splits it at silence, encodes to MP3 and tags it with titles from the Windows media controls (SMTC). Plan and phases: `PLAN.md`.
 
-## Geltungsbereich
+## Scope
 
-Das Tool nimmt nur auf, was auf dem eigenen Rechner ausgegeben wird, und ist für eigenes oder lizenziertes Material gedacht. Es umgeht keinen Kopierschutz und ist nicht auf geschützte Streams zugeschnitten.
+The tool only records what is played on the user's own computer and is meant for material they own or have licensed. It does not circumvent copy protection and is not tailored to protected streams.
 
-## Regeln
+## Rules
 
-- Nur Rust, nur ein Programm. `src/gui.rs` (egui) und `src/headless.rs` enthalten nur Darstellung; die Logik liegt in der Bibliothek.
-- Alle Schwellen stehen in `config.toml` (Standardwerte in `src/config.rs`), nicht verstreut im Code.
-- Vor jeder Änderung `cargo test` ausführen, danach zusätzlich `cargo clippy --all-targets -- -D warnings`.
-- Betriebssystemabhängiger Code gehört nach `src/platform/<system>/`. Jede Plattform stellt dieselben Namen bereit, siehe `src/platform/mod.rs`.
-- Nach Änderungen an `platform` oder seinen Aufrufern auch `cargo clippy --all-targets --target aarch64-apple-darwin -- -D warnings` ausführen. Das geht unter Windows, linken und testen nur auf einem Mac.
-- Kein `unwrap()` außerhalb von Tests.
-- Commits klein halten, eine Phase = ein Commit.
+- Rust only, one program only. `src/gui.rs` (egui) and `src/headless.rs` contain presentation only; the logic lives in the library.
+- All thresholds are in `config.toml` (defaults in `src/config.rs`), not scattered through the code.
+- Run `cargo test` before every change, and afterwards also `cargo clippy --all-targets -- -D warnings`.
+- OS-specific code belongs in `src/platform/<system>/`. Every platform provides the same names, see `src/platform/mod.rs`.
+- After changes to `platform` or its callers, also run `cargo clippy --all-targets --target aarch64-apple-darwin -- -D warnings`. This works on Windows; linking and testing require a Mac.
+- Every text the user sees goes through `tr!("English", "Deutsch")` from `src/i18n.rs`. Documentation and the comments in `config.toml` are in English, code comments in German.
+- No `unwrap()` outside of tests.
+- Keep commits small, one phase = one commit.
 
-## Hinweise
+## Notes
 
-- macOS ist bisher ein Platzhalter, der baut, aber nicht aufnimmt. Offene Schritte: `src/platform/macos/mod.rs`.
-- Fenster und `--headless` nehmen über dieselbe `engine` auf und schneiden laufend (`live`). `silence` und `pipeline::process` schneiden nur noch übrig gebliebene Rohdateien (`process`).
-- Das Programm ist eine Konsolenanwendung. `app.manifest` verhindert das Konsolenfenster beim Doppelklick, `build.rs` bettet es ein.
-- `src/icon.rs` zeichnet das Symbol für Fenster und EXE. `build.rs` bindet die Datei ebenfalls ein, deshalb darf sie nur die Standardbibliothek verwenden.
-- `config.toml` wird von der GUI komplett neu geschrieben. Neue Einträge samt Kommentar deshalb auch in `Config::to_toml` ergänzen.
-- `windows` bleibt auf der Version, die `wasapi` verwendet (derzeit 0.62), sonst wird die Crate doppelt gebaut.
-- Loopback des ganzen Geräts liefert keine Pakete, wenn keine App einen Audiostream offen hat (gemessen). `mixer` füllt solche Pausen mit Nullen.
-- Loopback einer Anwendung liefert immer Pakete, auch bei Stille und nach deren Ende (gemessen). `capture` gleicht deshalb regelmäßig mit den laufenden Prozessen ab. Pro Anwendung gibt es einen Stream, `mixer` summiert sie.
-- Ein Stream umfasst auch Kindprozesse. `apps::roots` verhindert, dass Ton doppelt aufgenommen wird.
-- Cover: `Timeline` sammelt alle Bilder eines Abschnitts im Speicher, verwendet wird das erste eigene, der Rest wird nach dem Stück verworfen (`forget_before`).
-- Tests, die kodieren, brauchen ffmpeg im PATH.
+- macOS is a placeholder so far: it compiles but does not record. Open steps: `src/platform/macos/mod.rs`.
+- The language is a global setting (`i18n::apply`), English unless set. Tests therefore see English texts and must not change it.
+- The window and `--headless` record through the same `engine` and split continuously (`live`). `silence` and `pipeline::process` only split leftover raw files (`process`).
+- The program is a console application. `app.manifest` prevents the console window on double-click, `build.rs` embeds it.
+- `src/icon.rs` draws the icon for the window and the EXE. `build.rs` includes the file too, so it may only use the standard library.
+- The GUI rewrites `config.toml` completely. Add new entries and their comments to `Config::to_toml` as well.
+- `windows` stays at the version `wasapi` uses (currently 0.62), otherwise the crate is built twice.
+- Loopback of the whole device delivers no packets if no app has an audio stream open (measured). `mixer` fills such pauses with zeros.
+- Loopback of an application always delivers packets, even during silence and after it has exited (measured). `capture` therefore regularly compares with the running processes. There is one stream per application, `mixer` adds them up.
+- A stream includes child processes. `apps::roots` prevents sound from being recorded twice.
+- Covers: `Timeline` collects all pictures of a section in memory, the first one belonging to the track is used, the rest are discarded after the track (`forget_before`).
+- Tests that encode need ffmpeg in PATH.

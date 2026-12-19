@@ -9,11 +9,12 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use toml::Value;
 
-use crate::apps;
+use crate::{apps, i18n::Language, tr};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub language: Language,
     pub out_dir: String,
     /// Programmnamen wie `spotify.exe`. Leer heißt: alles aufnehmen.
     pub apps: BTreeSet<String>,
@@ -31,6 +32,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            language: Language::Auto,
             out_dir: "aufnahmen".into(),
             apps: BTreeSet::new(),
             threshold_db: -45.0,
@@ -67,15 +69,25 @@ impl Config {
     }
 
     fn load(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("{} kann nicht gelesen werden", path.display()))?;
-        Self::parse(&text).with_context(|| format!("{} ist ungültig", path.display()))
+        let text = std::fs::read_to_string(path).with_context(|| {
+            tr!(
+                "Cannot read {}",
+                "{} kann nicht gelesen werden",
+                path.display()
+            )
+        })?;
+        Self::parse(&text).with_context(|| tr!("{} is invalid", "{} ist ungültig", path.display()))
     }
 
     /// Schreibt alle Einstellungen samt Erklärungen nach `path`.
     pub fn save(&self, path: &Path) -> Result<()> {
-        std::fs::write(path, self.to_toml())
-            .with_context(|| format!("{} kann nicht gespeichert werden", path.display()))
+        std::fs::write(path, self.to_toml()).with_context(|| {
+            tr!(
+                "Cannot save {}",
+                "{} kann nicht gespeichert werden",
+                path.display()
+            )
+        })
     }
 
     fn to_toml(&self) -> String {
@@ -84,29 +96,32 @@ impl Config {
         let text = |value: &str| Value::String(value.into());
         format!(
             "\
-# Zielordner, relativ zum Ordner dieser Datei
+# Language of the program: \"auto\" (German on German systems, otherwise English), \"en\" or \"de\"
+language = {}
+# Output folder, relative to the folder of this file
 out_dir = {}
-# Nur diese Anwendungen aufnehmen, z. B. [\"spotify.exe\"]. Leer = alle
+# Record only these applications, e.g. [\"spotify.exe\"]. Empty = all
 apps = {}
-# Pegel unterhalb dieser Schwelle gilt als Stille (dBFS, RMS pro Block)
+# Levels below this threshold count as silence (dBFS, RMS per block)
 threshold_db = {}
-# Mindestdauer einer Lücke, an der geschnitten wird (Sekunden)
+# Minimum length of a gap that splits the recording (seconds)
 min_gap_s = {}
-# Blocklänge der Pegelmessung (Millisekunden)
+# Block length of the level measurement (milliseconds)
 block_ms = {}
-# Kürzere Segmente werden verworfen (Sekunden, ohne Stille am Rand)
+# Shorter segments are discarded (seconds, not counting silence at the edges)
 min_segment_s = {}
-# So viel Stille bleibt höchstens an jedem Segmentrand (Sekunden)
+# Maximum silence kept at each edge of a segment (seconds)
 keep_silence_s = {}
-# LAME-VBR-Qualität: 0 = beste, 9 = kleinste Datei
+# LAME VBR quality: 0 = best, 9 = smallest file
 mp3_quality = {}
-# Cover aus der Windows-Mediensteuerung in die MP3 einbetten
+# Embed the cover reported by the system into the MP3
 embed_cover = {}
-# Abstand der Titelabfragen während der Aufnahme (Millisekunden)
+# Interval between title queries while recording (milliseconds)
 smtc_poll_ms = {}
-# Name im PATH oder voller Pfad
+# Name in PATH or full path
 ffmpeg_path = {}
 ",
+            text(self.language.code()),
             text(&self.out_dir),
             Value::Array(self.apps.iter().map(|app| text(app)).collect()),
             number(self.threshold_db),
@@ -124,24 +139,54 @@ ffmpeg_path = {}
     fn parse(text: &str) -> Result<Self> {
         let mut config: Self = toml::from_str(text)?;
         config.apps = apps::normalize_all(&config.apps);
-        ensure!(config.threshold_db < 0.0, "threshold_db muss negativ sein");
-        ensure!(config.min_gap_s > 0.0, "min_gap_s muss größer als 0 sein");
-        ensure!(config.block_ms > 0, "block_ms muss größer als 0 sein");
+        ensure!(
+            config.threshold_db < 0.0,
+            tr!(
+                "threshold_db must be negative",
+                "threshold_db muss negativ sein"
+            )
+        );
+        ensure!(
+            config.min_gap_s > 0.0,
+            tr!(
+                "min_gap_s must be greater than 0",
+                "min_gap_s muss größer als 0 sein"
+            )
+        );
+        ensure!(
+            config.block_ms > 0,
+            tr!(
+                "block_ms must be greater than 0",
+                "block_ms muss größer als 0 sein"
+            )
+        );
         ensure!(
             config.min_segment_s >= 0.0,
-            "min_segment_s darf nicht negativ sein"
+            tr!(
+                "min_segment_s must not be negative",
+                "min_segment_s darf nicht negativ sein"
+            )
         );
         ensure!(
             config.keep_silence_s >= 0.0,
-            "keep_silence_s darf nicht negativ sein"
+            tr!(
+                "keep_silence_s must not be negative",
+                "keep_silence_s darf nicht negativ sein"
+            )
         );
         ensure!(
             config.mp3_quality <= 9,
-            "mp3_quality muss zwischen 0 und 9 liegen"
+            tr!(
+                "mp3_quality must be between 0 and 9",
+                "mp3_quality muss zwischen 0 und 9 liegen"
+            )
         );
         ensure!(
             config.smtc_poll_ms > 0,
-            "smtc_poll_ms muss größer als 0 sein"
+            tr!(
+                "smtc_poll_ms must be greater than 0",
+                "smtc_poll_ms muss größer als 0 sein"
+            )
         );
         Ok(config)
     }
@@ -166,11 +211,13 @@ mod tests {
             out_dir: r#"D:\Müller's "Musik""#.into(),
             apps: ["spotify.exe".into(), "vlc.exe".into()].into(),
             keep_silence_s: 0.1 + 0.2,
+            language: Language::De,
             ..Config::default()
         };
         let reloaded = Config::parse(&config.to_toml()).unwrap();
         assert_eq!(reloaded.out_dir, config.out_dir);
         assert_eq!(reloaded.apps, config.apps);
+        assert_eq!(reloaded.language, config.language);
         assert_eq!(reloaded.keep_silence_s, 0.3);
     }
 
@@ -198,5 +245,6 @@ mod tests {
         assert!(Config::parse("min_gap = 1.5").is_err());
         assert!(Config::parse("threshold_db = 3.0").is_err());
         assert!(Config::parse("block_ms = 0").is_err());
+        assert!(Config::parse(r#"language = "fr""#).is_err());
     }
 }

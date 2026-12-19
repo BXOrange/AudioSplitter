@@ -20,7 +20,7 @@ pub use self::macos::*;
 pub use self::windows::*;
 
 #[cfg(not(any(windows, target_os = "macos")))]
-compile_error!("Unterstützt werden nur Windows und macOS.");
+compile_error!("Only Windows and macOS are supported.");
 
 /// Liefert die Anwendungen, die gerade aufgenommen werden. Leer heißt: alle.
 pub type Selection = Box<dyn Fn() -> BTreeSet<String> + Send>;

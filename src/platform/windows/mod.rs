@@ -18,14 +18,17 @@ pub use self::{
     processes::{display_name, normalize, processes, with_audio},
 };
 
+use crate::tr;
+
 /// Befehl, den die Fehlermeldung bei fehlendem ffmpeg nennt.
 pub const FFMPEG_INSTALL: &str = "winget install Gyan.FFmpeg";
 
 /// Initialisiert COM. Nötig in jedem Thread, der Ton, Titel oder Anwendungen abfragt.
 pub fn init_thread() -> Result<()> {
-    wasapi::initialize_mta()
-        .ok()
-        .context("COM kann nicht initialisiert werden")
+    wasapi::initialize_mta().ok().context(tr!(
+        "Cannot initialize COM",
+        "COM kann nicht initialisiert werden"
+    ))
 }
 
 /// Lokale Zeit, tauglich für Dateinamen: `2026-12-19 14-30-05`.

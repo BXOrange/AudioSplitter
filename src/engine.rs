@@ -27,6 +27,7 @@ use crate::{
     recorder::{CHANNELS, RecordingMeta, local_timestamp, spawn_title_poller},
     splitter::{Segment, check_ffmpeg},
     tagger::{Tags, TrackInfo, unique_path},
+    tr,
 };
 
 /// Wartezeit, bevor ein ausgefallenes Audiogerät erneut geöffnet wird.
@@ -303,8 +304,13 @@ impl TrackWriter {
 impl TrackSink for TrackWriter {
     fn start(&mut self, config: &Config) -> Result<()> {
         let out = self.shared.out_dir(config);
-        std::fs::create_dir_all(&out)
-            .with_context(|| format!("{} kann nicht angelegt werden", out.display()))?;
+        std::fs::create_dir_all(&out).with_context(|| {
+            tr!(
+                "Cannot create {}",
+                "{} kann nicht angelegt werden",
+                out.display()
+            )
+        })?;
         let meta = RecordingMeta {
             sample_rate: self.sample_rate,
             channels: CHANNELS,
@@ -312,8 +318,13 @@ impl TrackSink for TrackWriter {
             timeline: Timeline::default(),
         };
         let raw = unique_path(&out, &format!("aufnahme {}", meta.started), "f32");
-        let file = File::create(&raw)
-            .with_context(|| format!("{} kann nicht angelegt werden", raw.display()))?;
+        let file = File::create(&raw).with_context(|| {
+            tr!(
+                "Cannot create {}",
+                "{} kann nicht angelegt werden",
+                raw.display()
+            )
+        })?;
         // Schon jetzt speichern, damit die Rohdatei auch nach einem Absturz nutzbar ist.
         meta.save(&raw)?;
         self.open = Some(OpenTrack {
@@ -325,11 +336,15 @@ impl TrackSink for TrackWriter {
     }
 
     fn write(&mut self, samples: &[f32]) -> Result<()> {
-        let open = self.open.as_mut().context("Kein Stück geöffnet")?;
+        let open = self
+            .open
+            .as_mut()
+            .context(tr!("No track is open", "Kein Stück geöffnet"))?;
         for sample in samples {
-            open.file
-                .write_all(&sample.to_le_bytes())
-                .context("Aufnahme kann nicht geschrieben werden")?;
+            open.file.write_all(&sample.to_le_bytes()).context(tr!(
+                "Cannot write the recording",
+                "Aufnahme kann nicht geschrieben werden"
+            ))?;
         }
         Ok(())
     }
@@ -339,10 +354,16 @@ impl TrackSink for TrackWriter {
             raw,
             file,
             mut meta,
-        } = self.open.take().context("Kein Stück geöffnet")?;
+        } = self
+            .open
+            .take()
+            .context(tr!("No track is open", "Kein Stück geöffnet"))?;
         file.into_inner()
             .map_err(|err| err.into_error())
-            .context("Aufnahme kann nicht gespeichert werden")?;
+            .context(tr!(
+                "Cannot save the recording",
+                "Aufnahme kann nicht gespeichert werden"
+            ))?;
 
         if track.audible_s < config.min_segment_s {
             lock(&self.timeline).forget_before(track.segment.end_s);
@@ -380,10 +401,10 @@ impl TrackSink for TrackWriter {
             config: config.clone(),
         };
         lock(&self.shared.status).encoding += 1;
-        self.jobs
-            .send(job)
-            .ok()
-            .context("Kodierung läuft nicht mehr")
+        self.jobs.send(job).ok().context(tr!(
+            "The encoder is no longer running",
+            "Kodierung läuft nicht mehr"
+        ))
     }
 }
 
@@ -401,7 +422,8 @@ impl Job {
     fn run(self, shared: &Shared) {
         let outcome = match self.encode() {
             Ok(path) => Outcome::Saved(path),
-            Err(err) => Outcome::Failed(format!(
+            Err(err) => Outcome::Failed(tr!(
+                "{err:#}. The raw recording is kept: {}",
                 "{err:#}. Die Rohaufnahme bleibt erhalten: {}",
                 self.raw.display()
             )),
@@ -444,7 +466,13 @@ pub fn clock(seconds: f64) -> String {
 fn remove_raw(raw: &Path) -> Result<()> {
     std::fs::remove_file(raw)
         .and_then(|()| std::fs::remove_file(RecordingMeta::path_for(raw)))
-        .with_context(|| format!("{} kann nicht gelöscht werden", raw.display()))
+        .with_context(|| {
+            tr!(
+                "Cannot delete {}",
+                "{} kann nicht gelöscht werden",
+                raw.display()
+            )
+        })
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use id3::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::cover::Cover;
+use crate::{cover::Cover, tr};
 
 const MAX_STEM_CHARS: usize = 150;
 
@@ -66,7 +66,8 @@ pub fn write_tags(path: &Path, tags: &Tags) -> Result<()> {
     }
     // ID3v2.3 wird auch vom Windows-Explorer zuverlässig gelesen.
     tag.write_to_path(path, Version::Id3v23).with_context(|| {
-        format!(
+        tr!(
+            "Cannot write the tags of {}",
             "Tags für {} können nicht geschrieben werden",
             path.display()
         )

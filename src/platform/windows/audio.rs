@@ -6,7 +6,10 @@ use anyhow::{Context, Result};
 use wasapi::{AudioCaptureClient, AudioClient, Direction, SampleType, StreamMode, WaveFormat};
 
 use super::init_thread;
-use crate::recorder::{APP_SAMPLE_RATE, CHANNELS};
+use crate::{
+    recorder::{APP_SAMPLE_RATE, CHANNELS},
+    tr,
+};
 
 /// Puffer von 1 s, damit kurze Verzögerungen beim Schreiben nichts verlieren.
 const BUFFER_HNS: i64 = 10_000_000;
@@ -24,8 +27,10 @@ impl LoopbackStream {
         init_thread()?;
         // Render-Gerät plus Capture-Stream ergibt Loopback. Der Stream folgt
         // einem Wechsel des Standardgeräts.
-        let client = AudioClient::new_default_device_client(Direction::Render)
-            .context("Kein Standard-Ausgabegerät gefunden")?;
+        let client = AudioClient::new_default_device_client(Direction::Render).context(tr!(
+            "No default output device found",
+            "Kein Standard-Ausgabegerät gefunden"
+        ))?;
         let sample_rate = client.get_mixformat()?.get_samplespersec();
         Self::start(client, sample_rate)
     }
@@ -45,7 +50,10 @@ impl LoopbackStream {
         };
         client
             .initialize_client(&format, Direction::Capture, mode, None)
-            .context("Loopback-Stream kann nicht geöffnet werden")?;
+            .context(tr!(
+                "Cannot open the loopback stream",
+                "Loopback-Stream kann nicht geöffnet werden"
+            ))?;
         let capture = client.get_audiocaptureclient()?;
         client.start_stream()?;
         Ok(Self {

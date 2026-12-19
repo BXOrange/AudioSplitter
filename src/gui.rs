@@ -13,13 +13,15 @@ use audio_splitter::{
     config::Config,
     cover::Cover,
     engine::{Engine, Outcome, Phase, Status, clock},
+    i18n::{self, Language},
     platform::open_folder,
     tagger::TrackInfo,
+    tr,
 };
 use eframe::egui::{
-    self, Align, Button, CentralPanel, CollapsingHeader, Color32, ColorImage, Grid, IconData,
-    Layout, Rect, RichText, ScrollArea, Sense, Slider, Stroke, TextureHandle, TextureOptions, Ui,
-    ViewportBuilder, ViewportCommand,
+    self, Align, Button, CentralPanel, CollapsingHeader, Color32, ColorImage, ComboBox, Grid,
+    IconData, Layout, Rect, RichText, ScrollArea, Sense, Slider, Stroke, TextureHandle,
+    TextureOptions, Ui, ViewportBuilder, ViewportCommand,
     containers::{
         PopupCloseBehavior,
         menu::{MenuButton, MenuConfig},
@@ -54,7 +56,7 @@ pub fn show_error(result: Result<()>) {
 }
 
 pub fn run(arguments: &Options) -> Result<()> {
-    let (config, config_path) = Config::locate(arguments.config.as_deref())?;
+    let (config, config_path) = crate::load_config(arguments)?;
     let titles = arguments.titles()?;
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
@@ -64,8 +66,12 @@ pub fn run(arguments: &Options) -> Result<()> {
         ..Default::default()
     };
     let app = App::new(config, config_path, titles);
-    eframe::run_native(APP_NAME, options, Box::new(|_| Ok(Box::new(app))))
-        .map_err(|err| anyhow!("Das Fenster kann nicht geöffnet werden: {err}"))
+    eframe::run_native(APP_NAME, options, Box::new(|_| Ok(Box::new(app)))).map_err(|err| {
+        anyhow!(tr!(
+            "Cannot open the window: {err}",
+            "Das Fenster kann nicht geöffnet werden: {err}"
+        ))
+    })
 }
 
 struct App {
@@ -75,7 +81,7 @@ struct App {
     /// Geänderte Einstellungen, die noch nicht in der Datei stehen.
     unsaved: bool,
     save_error: Option<String>,
-    shown_phase: Phase,
+    shown_title: String,
     status: Status,
     /// Angezeigtes Cover und seine Textur, falls es lesbar ist.
     cover: Option<(Arc<Cover>, Option<TextureHandle>)>,
@@ -92,7 +98,7 @@ impl App {
             config_path,
             unsaved: false,
             save_error: None,
-            shown_phase: Phase::Off,
+            shown_title: APP_NAME.to_owned(),
             status: Status::default(),
             cover: None,
             overview: Overview::default(),
@@ -113,10 +119,16 @@ impl App {
     fn status_card(&mut self, ui: &mut Ui) {
         let stopping = self.engine.is_stopping();
         let (color, headline) = match self.status.phase {
-            Phase::Off => (GRAY, "Aus".to_owned()),
-            _ if stopping => (GRAY, "Wird beendet ...".to_owned()),
-            Phase::Waiting => (AMBER, "Aktiv: wartet auf Ton".to_owned()),
-            Phase::Recording => (RED, format!("Nimmt auf: {}", clock(self.status.track_s))),
+            Phase::Off => (GRAY, tr!("Off", "Aus")),
+            _ if stopping => (GRAY, tr!("Stopping ...", "Wird beendet ...")),
+            Phase::Waiting => (
+                AMBER,
+                tr!("Active: waiting for sound", "Aktiv: wartet auf Ton"),
+            ),
+            Phase::Recording => (
+                RED,
+                tr!("Recording: {}", "Nimmt auf: {}", clock(self.status.track_s)),
+            ),
         };
         self.show_cover(ui);
         ui.horizontal(|ui| {
@@ -126,16 +138,22 @@ impl App {
         });
         let detail = match (&self.status.title, self.status.phase) {
             (_, Phase::Off) => {
-                "Aktiv schalten, dann beginnt die Aufnahme mit dem ersten Ton.".into()
+                tr!(
+                    "Activate to start recording with the first sound.",
+                    "Aktiv schalten, dann beginnt die Aufnahme mit dem ersten Ton."
+                )
             }
             (Some(track), _) => match &track.artist {
                 Some(artist) => format!("{artist} - {}", track.title),
                 None => track.title.clone(),
             },
             (None, _) if !self.config.apps.is_empty() && self.status.active_apps.is_empty() => {
-                "Keine der gewählten Anwendungen läuft.".to_owned()
+                tr!(
+                    "None of the selected applications is running.",
+                    "Keine der gewählten Anwendungen läuft."
+                )
             }
-            (None, _) => "Kein Titel gemeldet".to_owned(),
+            (None, _) => tr!("No title reported", "Kein Titel gemeldet"),
         };
         ui.scope(|ui| {
             if self.cover.is_some() {
@@ -149,9 +167,9 @@ impl App {
 
         let armed = self.engine.is_running();
         let (text, fill) = if armed {
-            ("Inaktiv schalten", DARK_GRAY)
+            (tr!("Deactivate", "Inaktiv schalten"), DARK_GRAY)
         } else {
-            ("Aktiv schalten", GREEN)
+            (tr!("Activate", "Aktiv schalten"), GREEN)
         };
         let button = Button::new(
             RichText::new(text)
@@ -223,17 +241,22 @@ impl App {
         );
         let level = match self.status.level_db {
             Some(db) if db.is_finite() => format!("{db:.0} dBFS"),
-            Some(_) => "kein Signal".into(),
-            None => "aus".into(),
+            Some(_) => tr!("no signal", "kein Signal"),
+            None => tr!("off", "aus"),
         };
-        response.on_hover_text(format!(
+        response.on_hover_text(tr!(
+            "Level: {level}\nLine: threshold, anything below counts as silence",
             "Pegel: {level}\nStrich: Schwelle, darunter gilt der Ton als Stille"
         ));
     }
 
     /// Menü mit Checkboxen. Ohne Auswahl wird alles aufgenommen.
     fn apps_menu(&mut self, ui: &mut Ui) {
-        let text = format!("Anwendungen: {} ...", summary(&self.config.apps));
+        let text = tr!(
+            "Applications: {} ...",
+            "Anwendungen: {} ...",
+            summary(&self.config.apps)
+        );
         let menu = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
         MenuButton::new(text).config(menu).ui(ui, |ui| {
             ui.set_min_width(260.0);
@@ -242,7 +265,10 @@ impl App {
 
             let selected = &mut self.config.apps;
             let mut all = selected.is_empty();
-            if ui.checkbox(&mut all, "Alle Anwendungen").clicked() {
+            if ui
+                .checkbox(&mut all, tr!("All applications", "Alle Anwendungen"))
+                .clicked()
+            {
                 selected.clear();
             }
             ui.separator();
@@ -253,7 +279,7 @@ impl App {
                     let mut checked = selected.contains(app);
                     let mut label = display_name(app).to_owned();
                     if !self.overview.running.contains(app) {
-                        label += " (läuft nicht)";
+                        label += &tr!(" (not running)", " (läuft nicht)");
                     }
                     if ui.checkbox(&mut checked, label).changed() {
                         if checked {
@@ -267,7 +293,10 @@ impl App {
             if let Some(error) = &self.overview_error {
                 ui.colored_label(RED, error);
             }
-            ui.weak("Eine Anwendung erscheint hier, sobald sie Ton ausgegeben hat.");
+            ui.weak(tr!(
+                "An application appears here once it has played sound.",
+                "Eine Anwendung erscheint hier, sobald sie Ton ausgegeben hat."
+            ));
         });
     }
 
@@ -291,14 +320,14 @@ impl App {
     fn folder_row(&mut self, ui: &mut Ui) {
         let folder = self.engine.out_dir();
         ui.horizontal(|ui| {
-            ui.label("Zielordner:");
+            ui.label(tr!("Output folder:", "Zielordner:"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Öffnen").clicked() {
+                if ui.button(tr!("Open", "Öffnen")).clicked() {
                     // Ein fehlender Ordner lässt sich sonst nicht anzeigen.
                     let _ = std::fs::create_dir_all(&folder);
                     let _ = open_folder(&folder);
                 }
-                if ui.button("Ändern ...").clicked()
+                if ui.button(tr!("Change ...", "Ändern ...")).clicked()
                     && let Some(picked) =
                         rfd::FileDialog::new().set_directory(&folder).pick_folder()
                 {
@@ -323,50 +352,84 @@ impl App {
                     ui.end_row();
                 };
                 row(
-                    "Stille unter",
-                    "Leiseres gilt als Stille. Bei Rauschen in den Pausen erhöhen.",
+                    &tr!("Silence below", "Stille unter"),
+                    &tr!(
+                        "Anything quieter counts as silence. Increase it if pauses contain noise.",
+                        "Leiseres gilt als Stille. Bei Rauschen in den Pausen erhöhen."
+                    ),
                     Slider::new(&mut config.threshold_db, -80.0..=-10.0)
                         .step_by(1.0)
                         .suffix(" dBFS"),
                 );
                 row(
-                    "Schnitt nach Stille von",
-                    "Erhöhen, wenn Stücke mittendrin getrennt werden.",
+                    &tr!("Split after silence of", "Schnitt nach Stille von"),
+                    &tr!(
+                        "Increase it if tracks are split in the middle.",
+                        "Erhöhen, wenn Stücke mittendrin getrennt werden."
+                    ),
                     Slider::new(&mut config.min_gap_s, 0.5..=15.0)
                         .step_by(0.1)
                         .suffix(" s"),
                 );
                 row(
-                    "Mindestlänge",
-                    "Kürzere Stücke, etwa Systemklänge, werden verworfen.",
+                    &tr!("Minimum length", "Mindestlänge"),
+                    &tr!(
+                        "Shorter tracks, such as system sounds, are discarded.",
+                        "Kürzere Stücke, etwa Systemklänge, werden verworfen."
+                    ),
                     Slider::new(&mut config.min_segment_s, 0.0..=120.0)
                         .step_by(1.0)
                         .suffix(" s"),
                 );
                 row(
-                    "Stille am Rand",
-                    "So viel Stille bleibt höchstens vor und nach dem Stück.",
+                    &tr!("Silence at the edges", "Stille am Rand"),
+                    &tr!(
+                        "Maximum silence kept before and after the track.",
+                        "So viel Stille bleibt höchstens vor und nach dem Stück."
+                    ),
                     Slider::new(&mut config.keep_silence_s, 0.0..=3.0)
                         .step_by(0.1)
                         .suffix(" s"),
                 );
                 row(
-                    "MP3-Qualität",
-                    "0 = beste Qualität, 9 = kleinste Datei.",
+                    &tr!("MP3 quality", "MP3-Qualität"),
+                    &tr!(
+                        "0 = best quality, 9 = smallest file.",
+                        "0 = beste Qualität, 9 = kleinste Datei."
+                    ),
                     Slider::new(&mut config.mp3_quality, 0..=9),
                 );
-                let hint = "Bild, das das System zum Titel anzeigt, in die MP3 einbetten.";
-                ui.label("Cover").on_hover_text(hint);
-                ui.checkbox(&mut config.embed_cover, "In die MP3 einbetten")
-                    .on_hover_text(hint);
+                let hint = tr!(
+                    "Embed the picture the system shows for the title into the MP3.",
+                    "Bild, das das System zum Titel anzeigt, in die MP3 einbetten."
+                );
+                ui.label("Cover").on_hover_text(hint.as_str());
+                ui.checkbox(
+                    &mut config.embed_cover,
+                    tr!("Embed into the MP3", "In die MP3 einbetten"),
+                )
+                .on_hover_text(hint);
                 ui.end_row();
-                ui.label("ffmpeg")
-                    .on_hover_text("Name im PATH oder voller Pfad.");
+                ui.label("ffmpeg").on_hover_text(tr!(
+                    "Name in PATH or full path.",
+                    "Name im PATH oder voller Pfad."
+                ));
                 ui.text_edit_singleline(&mut config.ffmpeg_path);
                 ui.end_row();
+                ui.label(tr!("Language", "Sprache"));
+                ComboBox::from_id_salt("language")
+                    .selected_text(language_name(config.language))
+                    .show_ui(ui, |ui| {
+                        for language in Language::ALL {
+                            let name = language_name(language);
+                            ui.selectable_value(&mut config.language, language, name);
+                        }
+                    });
+                ui.end_row();
             });
-        if ui.button("Standardwerte").clicked() {
+        if ui.button(tr!("Defaults", "Standardwerte")).clicked() {
             *config = Config {
+                language: config.language,
                 out_dir: config.out_dir.clone(),
                 apps: config.apps.clone(),
                 ffmpeg_path: config.ffmpeg_path.clone(),
@@ -377,14 +440,17 @@ impl App {
 
     fn history(&self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.strong("Stücke seit Programmstart");
+            ui.strong(tr!(
+                "Tracks since program start",
+                "Stücke seit Programmstart"
+            ));
             if self.status.encoding > 0 {
                 ui.spinner();
-                ui.label("wird gespeichert");
+                ui.label(tr!("saving", "wird gespeichert"));
             }
         });
         if self.status.history.is_empty() {
-            ui.weak("Noch keine.");
+            ui.weak(tr!("None yet.", "Noch keine."));
         }
         for entry in self.status.history.iter().rev() {
             ui.horizontal(|ui| {
@@ -396,7 +462,7 @@ impl App {
                             .on_hover_text(path.display().to_string());
                     }
                     Outcome::TooShort => {
-                        ui.weak("Zu kurz, verworfen");
+                        ui.weak(tr!("Too short, discarded", "Zu kurz, verworfen"));
                     }
                     Outcome::Failed(err) => {
                         ui.add(egui::Label::new(RichText::new(err).color(RED)).wrap());
@@ -414,13 +480,14 @@ impl eframe::App for App {
         if self.engine.is_running() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
-        if self.status.phase != self.shown_phase {
-            self.shown_phase = self.status.phase;
-            let (color, title) = match self.shown_phase {
-                Phase::Off => (GRAY, APP_NAME.to_owned()),
-                Phase::Waiting => (AMBER, format!("Aktiv - {APP_NAME}")),
-                Phase::Recording => (RED, format!("Nimmt auf - {APP_NAME}")),
-            };
+        let (color, title) = match self.status.phase {
+            Phase::Off => (GRAY, APP_NAME.to_owned()),
+            Phase::Waiting => (AMBER, tr!("Active - {APP_NAME}", "Aktiv - {APP_NAME}")),
+            Phase::Recording => (RED, tr!("Recording - {APP_NAME}", "Nimmt auf - {APP_NAME}")),
+        };
+        // Wechselt mit dem Zustand und mit der Sprache.
+        if title != self.shown_title {
+            self.shown_title.clone_from(&title);
             ctx.send_viewport_cmd(ViewportCommand::Title(title));
             ctx.send_viewport_cmd(ViewportCommand::Icon(Some(Arc::new(icon(color)))));
         }
@@ -436,7 +503,9 @@ impl eframe::App for App {
             self.folder_row(ui);
             ui.separator();
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                CollapsingHeader::new("Einstellungen")
+                CollapsingHeader::new(tr!("Settings", "Einstellungen"))
+                    // Sonst klappt der Bereich beim Sprachwechsel zu.
+                    .id_salt("settings")
                     .default_open(true)
                     .show(ui, |ui| self.settings(ui));
                 ui.add_space(8.0);
@@ -444,6 +513,7 @@ impl eframe::App for App {
             });
         });
         if self.config != before {
+            i18n::apply(self.config.language);
             self.engine.set_config(self.config.clone());
             self.unsaved = true;
         }
@@ -465,12 +535,21 @@ impl eframe::App for App {
 /// Kurzfassung der Auswahl für den Menüknopf.
 fn summary(selected: &BTreeSet<String>) -> String {
     match selected.len() {
-        0 => "alle".into(),
+        0 => tr!("all", "alle"),
         1..=3 => {
             let names: Vec<_> = selected.iter().map(|app| display_name(app)).collect();
             names.join(", ")
         }
-        n => format!("{n} ausgewählt"),
+        n => tr!("{n} selected", "{n} ausgewählt"),
+    }
+}
+
+fn language_name(language: Language) -> String {
+    match language {
+        Language::Auto => tr!("Same as system", "Wie System"),
+        // Immer in der eigenen Sprache, damit man zurückfindet.
+        Language::En => "English".into(),
+        Language::De => "Deutsch".into(),
     }
 }
 

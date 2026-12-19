@@ -15,6 +15,7 @@ use crate::{
     mixer::Mixer,
     platform,
     recorder::{APP_SAMPLE_RATE, CHANNELS, LoopbackStream, decode},
+    tr,
 };
 
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -162,7 +163,8 @@ impl Capture {
                     });
                 }
                 Err(err) => {
-                    self.error = Some(format!(
+                    self.error = Some(tr!(
+                        "Cannot listen to {}: {err:#}",
                         "{} kann nicht mitgehört werden: {err:#}",
                         process.name
                     ));

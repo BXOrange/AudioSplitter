@@ -1,22 +1,24 @@
-# Zielordner, relativ zum Ordner dieser Datei
+# Language of the program: "auto" (German on German systems, otherwise English), "en" or "de"
+language = "auto"
+# Output folder, relative to the folder of this file
 out_dir = "aufnahmen"
-# Nur diese Anwendungen aufnehmen, z. B. ["spotify.exe"]. Leer = alle
+# Record only these applications, e.g. ["spotify.exe"]. Empty = all
 apps = []
-# Pegel unterhalb dieser Schwelle gilt als Stille (dBFS, RMS pro Block)
+# Levels below this threshold count as silence (dBFS, RMS per block)
 threshold_db = -45.0
-# Mindestdauer einer Lücke, an der geschnitten wird (Sekunden)
+# Minimum length of a gap that splits the recording (seconds)
 min_gap_s = 2.0
-# Blocklänge der Pegelmessung (Millisekunden)
+# Block length of the level measurement (milliseconds)
 block_ms = 50
-# Kürzere Segmente werden verworfen (Sekunden, ohne Stille am Rand)
+# Shorter segments are discarded (seconds, not counting silence at the edges)
 min_segment_s = 10.0
-# So viel Stille bleibt höchstens an jedem Segmentrand (Sekunden)
+# Maximum silence kept at each edge of a segment (seconds)
 keep_silence_s = 0.5
-# LAME-VBR-Qualität: 0 = beste, 9 = kleinste Datei
+# LAME VBR quality: 0 = best, 9 = smallest file
 mp3_quality = 2
-# Cover aus der Windows-Mediensteuerung in die MP3 einbetten
+# Embed the cover reported by the system into the MP3
 embed_cover = true
-# Abstand der Titelabfragen während der Aufnahme (Millisekunden)
+# Interval between title queries while recording (milliseconds)
 smtc_poll_ms = 500
-# Name im PATH oder voller Pfad
+# Name in PATH or full path
 ffmpeg_path = "ffmpeg"

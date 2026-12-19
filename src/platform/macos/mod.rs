@@ -1,61 +1,61 @@
-//! macOS: Platzhalter. Das Programm baut, kann aber noch nicht aufnehmen.
-//! Ton und Anwendungen melden einen Fehler, den die Oberfläche anzeigt, Titel
-//! nur auf der Konsole.
+//! macOS: placeholder. The program compiles but cannot record yet.
+//! Sound and applications report an error that the interface shows, titles only
+//! report one on the console.
 //!
 //! # TODO
 //!
-//! Voraussetzung ist ein Mac mit macOS 14.2 oder neuer (Process Taps).
+//! Requires a Mac with macOS 14.2 or later (process taps).
 //!
-//! ## 1. Grundlage prüfen
-//! - [ ] Auf einem Mac bauen und linken, `cargo test` und clippy ausführen.
-//!   Bisher ist nur `cargo clippy --target aarch64-apple-darwin` geprüft.
-//! - [ ] Fenster, Ordnerauswahl und `--headless` samt Strg+C ausprobieren.
-//! - [ ] `process` mit einer unter Windows aufgenommenen Rohdatei testen.
+//! ## 1. Check the basics
+//! - [ ] Build and link on a Mac, run `cargo test` and clippy.
+//!   So far only `cargo clippy --target aarch64-apple-darwin` has been checked.
+//! - [ ] Try the window, the folder picker and `--headless` including Ctrl+C.
+//! - [ ] Test `process` with a raw file recorded on Windows.
+//! - [ ] Check that a German system selects German (`i18n`).
 //!
-//! ## 2. Machbarkeit klären (vor allem anderen)
-//! - [ ] Probe für den Tap: `examples/loopback_probe.rs` zum Laufen bringen.
-//! - [ ] Probe für die Titel: `mediaremote-adapter` auf der aktuellen
-//!   macOS-Version testen. Danach entscheiden: Adapter, AppleScript für
-//!   einzelne Apps oder nur Fallback-Namen.
+//! ## 2. Clarify feasibility (before anything else)
+//! - [ ] Probe for the tap: get `examples/loopback_probe.rs` working.
+//! - [ ] Probe for the titles: test `mediaremote-adapter` on the current macOS
+//!   version. Then decide: adapter, AppleScript for individual apps, or fallback
+//!   names only.
 //!
-//! ## 3. Gesamten Ton aufnehmen (`audio.rs`)
-//! - [ ] Process Tap für alle Prozesse anlegen, in ein Aggregate Device
-//!   einbinden und per IOProc lesen (`objc2-core-audio`).
-//! - [ ] Callback und `read_available` über einen Ringpuffer verbinden. Im
-//!   Callback weder sperren noch Speicher anfordern.
-//! - [ ] Format auf f32 Stereo bringen, Samplerate des Taps übernehmen.
-//! - [ ] Wechsel des Ausgabegeräts als Fehler melden; `engine` öffnet neu.
-//! - [ ] Tap, Aggregate Device und IOProc in `Drop` freigeben.
-//! - [ ] Fehlende Berechtigung erkennen und verständlich melden. Ohne sie
-//!   kommt vermutlich nur Stille an.
-//! - [ ] Messen: Was kommt bei Stille und ohne laufende Wiedergabe an? Stimmt
-//!   der Pegel auch bei Geräten mit mehreren Stereo-Ausgängen?
+//! ## 3. Record all sound (`audio.rs`)
+//! - [ ] Create a process tap for all processes, add it to an aggregate device
+//!   and read it with an IOProc (`objc2-core-audio`).
+//! - [ ] Connect the callback and `read_available` with a ring buffer. The
+//!   callback must neither lock nor allocate.
+//! - [ ] Convert to f32 stereo, use the sample rate of the tap.
+//! - [ ] Report a change of the output device as an error; `engine` reopens.
+//! - [ ] Release the tap, aggregate device and IOProc in `Drop`.
+//! - [ ] Detect a missing permission and report it clearly. Without it, probably
+//!   only silence arrives.
+//! - [ ] Measure: what arrives during silence and without any playback? Is the
+//!   level correct on devices with several stereo outputs?
 //!
-//! ## 4. Titel und Cover (`media.rs`)
-//! - [ ] `TitleSource` nach der Entscheidung aus Schritt 2 umsetzen.
-//! - [ ] Angehaltene Wiedergabe ignorieren, Auswahl der Anwendungen beachten.
-//! - [ ] Ein hängender Aufruf darf die Abfrage nicht blockieren (Zeitlimit).
-//! - [ ] Texte anpassen, die Windows nennen: Kommentar zu `embed_cover` in
-//!   `config.toml` und `Config::to_toml`.
+//! ## 4. Titles and covers (`media.rs`)
+//! - [ ] Implement `TitleSource` according to the decision from step 2.
+//! - [ ] Ignore paused playback, respect the selected applications.
+//! - [ ] A hanging call must not block the queries (time limit).
 //!
-//! ## 5. Anwendungen wählen (`processes.rs`)
-//! - [ ] Bezeichnung festlegen, voraussichtlich die Bundle-ID. `normalize`,
-//!   `display_name` und das Beispiel in `config.toml` danach richten.
-//! - [ ] `processes` und `with_audio` über die Prozessobjekte von Core Audio.
-//! - [ ] Hilfsprozesse der App zuordnen. Safari gibt Ton über einen
-//!   WebKit-Prozess aus, der nicht unter Safari hängt; `apps::roots` reicht
-//!   dafür nicht. Ein Tap umfasst auch keine Kindprozesse.
-//! - [ ] `LoopbackStream::open_app` mit allen Prozessen der App öffnen.
+//! ## 5. Select applications (`processes.rs`)
+//! - [ ] Decide on the identifier, probably the bundle ID. Adapt `normalize`,
+//!   `display_name` and the example in `config.toml`.
+//! - [ ] Implement `processes` and `with_audio` with the Core Audio process
+//!   objects.
+//! - [ ] Assign helper processes to their app. Safari plays sound through a
+//!   WebKit process that is not a child of Safari, so `apps::roots` is not
+//!   enough. A tap does not include child processes either.
+//! - [ ] Open `LoopbackStream::open_app` with all processes of the app.
 //!
-//! ## 6. Ausliefern
-//! - [ ] App-Bundle mit `Info.plist` (`NSAudioCaptureUsageDescription`,
-//!   `LSMinimumSystemVersion` 14.2) und `.icns` aus `src/icon.rs`.
-//! - [ ] `config.toml` und `out_dir` außerhalb des Bundles ablegen, etwa unter
-//!   `~/Library/Application Support` und `~/Music` (`Config::locate`).
-//! - [ ] ffmpeg auch unter `/opt/homebrew/bin` und `/usr/local/bin` suchen. Aus
-//!   dem Finder gestartete Programme kennen den PATH der Shell nicht.
-//! - [ ] Signieren, zum Weitergeben auch notarisieren.
-//! - [ ] README um Installation und Berechtigung unter macOS ergänzen.
+//! ## 6. Ship it
+//! - [ ] App bundle with `Info.plist` (`NSAudioCaptureUsageDescription`,
+//!   `LSMinimumSystemVersion` 14.2) and an `.icns` from `src/icon.rs`.
+//! - [ ] Keep `config.toml` and `out_dir` outside the bundle, e.g. in
+//!   `~/Library/Application Support` and `~/Music` (`Config::locate`).
+//! - [ ] Also look for ffmpeg in `/opt/homebrew/bin` and `/usr/local/bin`.
+//!   Programs started from the Finder do not know the PATH of the shell.
+//! - [ ] Sign, and notarize for distribution.
+//! - [ ] Add installation and permission on macOS to the README.
 
 mod audio;
 mod media;

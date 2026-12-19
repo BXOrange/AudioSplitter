@@ -12,6 +12,7 @@ use anyhow::{Context, Error, Result, anyhow, bail, ensure};
 use crate::{
     platform::{self, FFMPEG_INSTALL},
     silence::Gap,
+    tr,
 };
 
 /// Ausschnitt der Aufnahme in Sekunden.
@@ -64,7 +65,10 @@ pub fn check_ffmpeg(ffmpeg: &str) -> Result<()> {
         .map_err(|err| spawn_error(ffmpeg, err))?;
     ensure!(
         status.success(),
-        "{ffmpeg} -version ist fehlgeschlagen ({status})"
+        tr!(
+            "{ffmpeg} -version failed ({status})",
+            "{ffmpeg} -version ist fehlgeschlagen ({status})"
+        )
     );
     Ok(())
 }
@@ -72,9 +76,15 @@ pub fn check_ffmpeg(ffmpeg: &str) -> Result<()> {
 fn spawn_error(ffmpeg: &str, err: io::Error) -> Error {
     match err.kind() {
         ErrorKind::NotFound => {
-            anyhow!("ffmpeg wurde nicht gefunden ({ffmpeg}). Installation: {FFMPEG_INSTALL}")
+            anyhow!(tr!(
+                "ffmpeg was not found ({ffmpeg}). To install: {FFMPEG_INSTALL}",
+                "ffmpeg wurde nicht gefunden ({ffmpeg}). Installation: {FFMPEG_INSTALL}"
+            ))
         }
-        _ => anyhow!(err).context("ffmpeg kann nicht gestartet werden"),
+        _ => anyhow!(err).context(tr!(
+            "Cannot start ffmpeg",
+            "ffmpeg kann nicht gestartet werden"
+        )),
     }
 }
 
@@ -87,7 +97,14 @@ pub fn encode_mp3(
     channels: u16,
     output: &Path,
 ) -> Result<()> {
-    ensure!(!output.exists(), "{} existiert bereits", output.display());
+    ensure!(
+        !output.exists(),
+        tr!(
+            "{} already exists",
+            "{} existiert bereits",
+            output.display()
+        )
+    );
     let result = run_ffmpeg(ffmpeg, quality, pcm, sr, channels, output);
     if result.is_err() {
         // Keine halbfertige Datei zurücklassen.
@@ -116,8 +133,14 @@ fn run_ffmpeg(
         .spawn()
         .map_err(|err| spawn_error(ffmpeg, err))?;
 
-    let mut stdin = child.stdin.take().context("ffmpeg ohne stdin")?;
-    let mut stderr = child.stderr.take().context("ffmpeg ohne stderr")?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .context(tr!("ffmpeg has no stdin", "ffmpeg ohne stdin"))?;
+    let mut stderr = child
+        .stderr
+        .take()
+        .context(tr!("ffmpeg has no stderr", "ffmpeg ohne stderr"))?;
     // Parallel lesen, sonst blockiert ffmpeg bei vielen Meldungen.
     let messages = thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -130,9 +153,15 @@ fn run_ffmpeg(
     let messages = messages.join().unwrap_or_default();
     // Der ffmpeg-Fehler erklärt mehr als die daraus folgende geschlossene Pipe.
     if !status.success() {
-        bail!("ffmpeg ist fehlgeschlagen ({status}): {messages}");
+        bail!(tr!(
+            "ffmpeg failed ({status}): {messages}",
+            "ffmpeg ist fehlgeschlagen ({status}): {messages}"
+        ));
     }
-    copied.context("Aufnahme kann nicht an ffmpeg übergeben werden")?;
+    copied.context(tr!(
+        "Cannot pass the recording to ffmpeg",
+        "Aufnahme kann nicht an ffmpeg übergeben werden"
+    ))?;
     Ok(())
 }
 

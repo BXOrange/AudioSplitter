@@ -1,12 +1,12 @@
 # audio-splitter
 
-Nimmt unter Windows auf, was der Rechner gerade ausgibt, schneidet die Aufnahme an Stille und speichert jedes Stück als MP3 mit Titel, Interpret und Album.
+Records whatever your Windows computer is playing, splits the recording at silence and saves each track as an MP3 with title, artist and album.
 
-Nur für eigenes oder lizenziertes Material. Das Tool umgeht keinen Kopierschutz.
+Only for material you own or have licensed. The tool does not circumvent copy protection.
 
 ## Installation
 
-Voraussetzungen: Windows 10 (1809) oder neuer, ffmpeg, zum Bauen Rust und die MSVC Build Tools.
+Requirements: Windows 10 (1809) or later, ffmpeg, and Rust plus the MSVC Build Tools for building.
 
 ```powershell
 winget install Gyan.FFmpeg
@@ -14,19 +14,19 @@ winget install Rustlang.Rustup
 winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 ```
 
-In einem neuen Terminal:
+In a new terminal:
 
 ```powershell
 cargo build --release
 ```
 
-Das Programm liegt danach unter `target\release\audio-splitter.exe`.
+The program is then at `target\release\audio-splitter.exe`.
 
-### macOS (in Arbeit)
+### macOS (in progress)
 
-Unter macOS kann das Programm noch **nicht aufnehmen**. Der Stand dient der Entwicklung und liegt auf dem Branch `crossplatform`. Auf einem Mac getestet ist er noch nicht.
+On macOS the program **cannot record yet**. The current state is for development and lives on the `crossplatform` branch. It has not been tested on a Mac.
 
-Voraussetzungen: Rust, [Homebrew](https://brew.sh) und die Xcode Command Line Tools (`xcode-select --install`). Für die geplante Aufnahme wird macOS 14.2 oder neuer nötig sein.
+Requirements: Rust, [Homebrew](https://brew.sh) and the Xcode Command Line Tools (`xcode-select --install`). The planned recording will need macOS 14.2 or later.
 
 ```sh
 brew install ffmpeg
@@ -37,79 +37,89 @@ cargo test
 cargo run
 ```
 
-Das Fenster sollte sich öffnen. Beim Aktivschalten erscheint die Meldung, dass die Aufnahme noch nicht umgesetzt ist. Die offenen Schritte stehen in [src/platform/macos/mod.rs](src/platform/macos/mod.rs).
+The window should open. Activating it shows a message that recording is not implemented yet. The open steps are listed in [src/platform/macos/mod.rs](src/platform/macos/mod.rs).
 
-## Mit Fenster
+## Language
 
-`audio-splitter.exe` starten und **Aktiv schalten**. Das Programm wartet dann auf Ton, nimmt ihn auf und speichert jedes Stück, sobald es zu Ende ist. Danach wartet es auf das nächste. Beim Warten wird nichts auf die Platte geschrieben.
+The program is in English. On a German system it switches to German automatically. To choose a language yourself, use **Language** in the window settings or `language` in `config.toml`:
 
-| Farbe | Zustand |
+| Value | Language |
 |---|---|
-| Grau | Aus |
-| Gelb | Aktiv, wartet auf Ton |
-| Rot | Nimmt auf |
+| `"auto"` | German on German systems, otherwise English (default) |
+| `"en"` | English |
+| `"de"` | German |
 
-Die Farbe zeigt auch das Symbol in der Taskleiste, eine durchgeschnittene Note. Der Pegelbalken hat einen Strich bei der Stille-Schwelle: In Pausen muss der Pegel links davon liegen, bei Musik rechts.
+## With a window
 
-Einstellungen gelten sofort und werden in `config.toml` gespeichert. Beim Inaktivschalten oder Schließen wird ein laufendes Stück noch gespeichert.
+Start `audio-splitter.exe` and click **Activate**. The program then waits for sound, records it and saves each track as soon as it ends. After that it waits for the next one. Nothing is written to disk while waiting.
 
-## Ohne Fenster
+| Color | State |
+|---|---|
+| Gray | Off |
+| Yellow | Active, waiting for sound |
+| Red | Recording |
+
+The taskbar icon, a note cut in two, shows the same color. The level meter has a line at the silence threshold: the level must be to the left of it during pauses and to the right of it during music.
+
+Settings take effect immediately and are saved in `config.toml`. When you deactivate or close the program, a track in progress is still saved.
+
+## Without a window
 
 ```powershell
-# Sofort aktiv, Strg+C beendet
+# Active immediately, Ctrl+C quits
 audio-splitter --headless
 
-# Anderer Zielordner
-audio-splitter --headless --out D:\Musik
+# Different output folder
+audio-splitter --headless --out D:\Music
 ```
 
-Strg+C speichert ein laufendes Stück noch. Wird stattdessen das Konsolenfenster geschlossen, bleibt davon nur die Rohdatei übrig.
+Ctrl+C still saves a track in progress. If you close the console window instead, only the raw file is left.
 
-## Nur bestimmte Anwendungen
+## Only certain applications
 
-Im Menü **Anwendungen** legst du per Checkbox fest, welche Programme aufgenommen werden. Ohne Auswahl ist es alles. Die Auswahl wird gespeichert und darf sich auch während der Aufnahme ändern. Ein gewähltes Programm muss noch nicht laufen.
+In the **Applications** menu you choose which programs are recorded. With nothing selected, everything is. The selection is saved and may change during a recording. A selected program does not have to be running yet.
 
 ```powershell
 audio-splitter --headless --app spotify --app vlc
 ```
 
-- Das Menü zeigt Programme, die seit ihrem Start Ton ausgegeben haben.
-- Mehrere gewählte Programme landen zusammen in einer Aufnahme.
-- Beim Browser gilt die Auswahl für alle Tabs.
-- Ton von Programmen, die das gewählte selbst gestartet hat, gehört dazu, etwa Spiele bei Steam.
-- Ein neu gestartetes Programm wird nach höchstens einer halben Sekunde erkannt.
-- Nötig ist Windows 10 Version 2004 oder neuer.
+- The menu shows programs that have played sound since they were started.
+- Several selected programs end up together in one recording.
+- For a browser, the selection applies to all tabs.
+- Sound from programs started by the selected one is included, such as games started by Steam.
+- A newly started program is detected within half a second.
+- Requires Windows 10 version 2004 or later.
 
-## Weitere Angaben
+## More options
 
 ```powershell
-# Titel selbst vorgeben, eine Zeile pro Stück: "Interpret - Titel" oder "Titel"
-audio-splitter --manual-titles titel.txt
+# Provide the titles yourself, one line per track: "Artist - Title" or "Title"
+audio-splitter --manual-titles titles.txt
 
-# Übrig gebliebene Rohaufnahme schneiden, etwa nach einem Absturz
+# Split a leftover raw recording, for example after a crash
 audio-splitter process ".\aufnahmen\aufnahme 2026-01-31 20-15-00.f32"
 ```
 
-`--manual-titles` und `--config` gehen mit und ohne Fenster.
+`--manual-titles` and `--config` work with and without a window.
 
-Wird alles aufgenommen, vorher andere Tonquellen stummschalten, auch Systemklänge. Das laufende Stück liegt als Rohaufnahme im Zielordner (etwa 1,4 GB pro Stunde) und wird nach dem Speichern als MP3 gelöscht.
+If you record everything, mute other sound sources first, including system sounds. The track in progress is stored as a raw recording in the output folder (about 1.4 GB per hour) and deleted once it has been saved as an MP3.
 
-## Titel
+## Titles
 
-Die Titel kommen aus der Windows-Mediensteuerung. Zeigt das Lautstärke-Flyout beim Abspielen keinen Titel an, liefert die App keine Daten. Titel angehaltener Apps werden ignoriert. Das Stück heißt dann `Track 01 <Startzeit>`, ebenso wenn sich der Titel seit dem vorherigen Stück nicht geändert hat.
+Titles come from the Windows media controls. If the volume flyout shows no title during playback, the app does not provide any. Titles of paused apps are ignored. The track is then called `Track 01 <start time>`, and also if the title has not changed since the previous track.
 
-## Cover
+## Covers
 
-Liefert die App ein Bild, wird es als Cover in die MP3 eingebettet. Meldet sie während eines Stücks mehrere, zählt das erste. Es ist dasselbe Vorschaubild wie im Lautstärke-Flyout, also meist klein. Stücke mit Fallback-Namen und mit `process` gerettete Aufnahmen haben kein Cover. Abschalten lässt es sich im Fenster oder mit `embed_cover = false`.
+If the app provides a picture, it is embedded into the MP3 as the cover. If it reports several during one track, the first one counts. It is the same thumbnail as in the volume flyout, so it is usually small. Tracks with fallback names and recordings rescued with `process` have no cover. You can turn covers off in the window or with `embed_cover = false`.
 
-## Einstellungen
+## Settings
 
-Alle Schwellen stehen kommentiert in `config.toml`. Verwendet wird die Datei im aktuellen Ordner, sonst die neben dem Programm, oder die mit `--config` angegebene.
+All thresholds are in `config.toml`, with comments. The program uses the file given with `--config`, otherwise the one in the current folder, otherwise the one next to the program.
 
-- Stücke werden mittendrin getrennt: `min_gap_s` erhöhen.
-- Pausen mit Rauschen werden nicht erkannt: `threshold_db` erhöhen, z. B. auf `-40.0`.
-- Nahtlos ineinander übergehende Stücke bleiben eine Datei.
+- Tracks are split in the middle: increase `min_gap_s`.
+- Pauses with noise are not detected: increase `threshold_db`, e.g. to `-40.0`.
+- Tracks that blend into each other stay one file.
 
-## Lizenz
+## License
 
 [MIT](LICENSE)
