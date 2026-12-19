@@ -32,7 +32,7 @@ Das Programm liegt danach unter `target\release\audio-splitter.exe`.
 | Gelb | Aktiv, wartet auf Ton |
 | Rot | Nimmt auf |
 
-Die Farbe zeigt auch das Symbol in der Taskleiste. Der Pegelbalken hat einen Strich bei der Stille-Schwelle: In Pausen muss der Pegel links davon liegen, bei Musik rechts.
+Die Farbe zeigt auch das Symbol in der Taskleiste, eine durchgeschnittene Note. Der Pegelbalken hat einen Strich bei der Stille-Schwelle: In Pausen muss der Pegel links davon liegen, bei Musik rechts.
 
 Einstellungen gelten sofort und werden in `config.toml` gespeichert. Beim Inaktivschalten oder Schließen wird ein laufendes Stück noch gespeichert.
 

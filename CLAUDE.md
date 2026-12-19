@@ -18,6 +18,7 @@ Das Tool nimmt nur auf, was auf dem eigenen Rechner ausgegeben wird, und ist fü
 
 - Fenster und `--headless` nehmen über dieselbe `engine` auf und schneiden laufend (`live`). `silence` und `pipeline::process` schneiden nur noch übrig gebliebene Rohdateien (`process`).
 - Das Programm ist eine Konsolenanwendung. `app.manifest` verhindert das Konsolenfenster beim Doppelklick, `build.rs` bettet es ein.
+- `src/icon.rs` zeichnet das Symbol für Fenster und EXE. `build.rs` bindet die Datei ebenfalls ein, deshalb darf sie nur die Standardbibliothek verwenden.
 - `config.toml` wird von der GUI komplett neu geschrieben. Neue Einträge samt Kommentar deshalb auch in `Config::to_toml` ergänzen.
 - `windows` bleibt auf der Version, die `wasapi` verwendet (derzeit 0.62), sonst wird die Crate doppelt gebaut.
 - Loopback des ganzen Geräts liefert keine Pakete, wenn keine App einen Audiostream offen hat (gemessen). `mixer` füllt solche Pausen mit Nullen.

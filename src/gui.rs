@@ -482,20 +482,11 @@ fn summary(selected: &BTreeSet<String>) -> String {
     }
 }
 
-/// Ausgefüllter Kreis als Fenster- und Taskleistensymbol.
+/// Fenster- und Taskleistensymbol in der Farbe des Zustands.
 fn icon(color: Color32) -> IconData {
     const SIZE: u32 = 64;
-    let center = (SIZE as f32 - 1.0) / 2.0;
-    let mut rgba = Vec::new();
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let distance = (x as f32 - center).hypot(y as f32 - center);
-            let alpha = ((28.0 - distance).clamp(0.0, 1.0) * 255.0) as u8;
-            rgba.extend([color.r(), color.g(), color.b(), alpha]);
-        }
-    }
     IconData {
-        rgba,
+        rgba: crate::icon::render(SIZE, [color.r(), color.g(), color.b()]),
         width: SIZE,
         height: SIZE,
     }

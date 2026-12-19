@@ -2,6 +2,7 @@
 
 mod gui;
 mod headless;
+mod icon;
 
 use std::path::{Path, PathBuf};
 
