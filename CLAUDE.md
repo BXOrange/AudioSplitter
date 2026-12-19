@@ -1,0 +1,21 @@
+# audio-splitter
+
+Nimmt die Systemausgabe per WASAPI-Loopback auf, schneidet an Stille, kodiert zu MP3 und taggt mit Titeln aus der Windows-Mediensteuerung (SMTC). Plan und Phasen: `PLAN.md`.
+
+## Geltungsbereich
+
+Das Tool nimmt nur auf, was auf dem eigenen Rechner ausgegeben wird, und ist für eigenes oder lizenziertes Material gedacht. Es umgeht keinen Kopierschutz und ist nicht auf geschützte Streams zugeschnitten.
+
+## Regeln
+
+- Nur Rust, keine GUI.
+- Alle Schwellen stehen in `config.toml` (Standardwerte in `src/config.rs`), nicht verstreut im Code.
+- Vor jeder Änderung `cargo test` ausführen, danach zusätzlich `cargo clippy --all-targets -- -D warnings`.
+- Kein `unwrap()` außerhalb von Tests.
+- Commits klein halten, eine Phase = ein Commit.
+
+## Hinweise
+
+- `windows` bleibt auf der Version, die `wasapi` verwendet (derzeit 0.62), sonst wird die Crate doppelt gebaut.
+- Loopback liefert womöglich keine Pakete, wenn nichts abgespielt wird. Der Recorder füllt solche Pausen mit Nullen.
+- Tests, die kodieren, brauchen ffmpeg im PATH.

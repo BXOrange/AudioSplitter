@@ -1,0 +1,16 @@
+# Pegel unterhalb dieser Schwelle gilt als Stille (dBFS, RMS pro Block)
+threshold_db = -45.0
+# Mindestdauer einer Lücke, an der geschnitten wird (Sekunden)
+min_gap_s = 2.0
+# Blocklänge der Pegelmessung (Millisekunden)
+block_ms = 50
+# Kürzere Segmente werden verworfen (Sekunden, ohne Stille am Rand)
+min_segment_s = 10.0
+# So viel Stille bleibt höchstens an jedem Segmentrand (Sekunden)
+keep_silence_s = 0.5
+# LAME-VBR-Qualität: 0 = beste, 9 = kleinste Datei
+mp3_quality = 2
+# Abstand der Titelabfragen während der Aufnahme (Millisekunden)
+smtc_poll_ms = 500
+# Name im PATH oder voller Pfad
+ffmpeg_path = "ffmpeg"

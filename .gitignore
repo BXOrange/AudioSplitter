@@ -1,0 +1,4 @@
+/target
+/aufnahmen
+*.f32
+*.f32.json
