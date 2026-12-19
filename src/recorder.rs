@@ -165,11 +165,11 @@ pub(crate) fn spawn_smtc_poller(
         while !finished.load(Ordering::Relaxed) {
             let at_s = frames.load(Ordering::Relaxed) as f64 / f64::from(sr);
             // Außerhalb der Sperre abfragen, da der Aufruf blockieren kann.
-            let track = source.current();
+            let playing = source.current();
             timeline
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .record(at_s, track);
+                .record_playing(at_s, playing);
             thread::sleep(interval);
         }
     });

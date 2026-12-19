@@ -14,6 +14,8 @@ min_segment_s = 10.0
 keep_silence_s = 0.5
 # LAME-VBR-Qualität: 0 = beste, 9 = kleinste Datei
 mp3_quality = 2
+# Cover aus der Windows-Mediensteuerung in die MP3 einbetten
+embed_cover = true
 # Abstand der Titelabfragen während der Aufnahme (Millisekunden)
 smtc_poll_ms = 500
 # Name im PATH oder voller Pfad

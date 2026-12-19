@@ -23,4 +23,5 @@ Das Tool nimmt nur auf, was auf dem eigenen Rechner ausgegeben wird, und ist fü
 - Loopback des ganzen Geräts liefert keine Pakete, wenn keine App einen Audiostream offen hat (gemessen). `mixer` füllt solche Pausen mit Nullen.
 - Loopback einer Anwendung liefert immer Pakete, auch bei Stille und nach deren Ende (gemessen). `capture` gleicht deshalb regelmäßig mit den laufenden Prozessen ab. Pro Anwendung gibt es einen Stream, `mixer` summiert sie.
 - Ein Stream umfasst auch Kindprozesse. `apps::roots` verhindert, dass Ton doppelt aufgenommen wird.
+- Cover: `Timeline` sammelt alle Bilder eines Abschnitts im Speicher, verwendet wird das erste eigene, der Rest wird nach dem Stück verworfen (`forget_before`).
 - Tests, die kodieren, brauchen ffmpeg im PATH.

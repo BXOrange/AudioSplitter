@@ -3,8 +3,13 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use id3::{Tag, TagLike, Version};
+use id3::{
+    Tag, TagLike, Version,
+    frame::{Picture, PictureType},
+};
 use serde::{Deserialize, Serialize};
+
+use crate::cover::Cover;
 
 const MAX_STEM_CHARS: usize = 150;
 
@@ -33,15 +38,31 @@ impl TrackInfo {
     }
 }
 
-pub fn write_tags(path: &Path, track: &TrackInfo, number: u32) -> Result<()> {
+/// Alles, was in die Tags einer MP3 kommt.
+pub struct Tags<'a> {
+    pub track: &'a TrackInfo,
+    pub number: u32,
+    pub cover: Option<&'a Cover>,
+}
+
+pub fn write_tags(path: &Path, tags: &Tags) -> Result<()> {
+    let track = tags.track;
     let mut tag = Tag::new();
     tag.set_title(&track.title);
-    tag.set_track(number);
+    tag.set_track(tags.number);
     if let Some(artist) = &track.artist {
         tag.set_artist(artist);
     }
     if let Some(album) = &track.album {
         tag.set_album(album);
+    }
+    if let Some(cover) = tags.cover {
+        tag.add_frame(Picture {
+            mime_type: cover.mime.into(),
+            picture_type: PictureType::CoverFront,
+            description: String::new(),
+            data: cover.data.clone(),
+        });
     }
     // ID3v2.3 wird auch vom Windows-Explorer zuverlässig gelesen.
     tag.write_to_path(path, Version::Id3v23).with_context(|| {
@@ -110,13 +131,23 @@ mod tests {
             artist: Some("Künstler".into()),
             album: Some("Album".into()),
         };
-        write_tags(&path, &track, 7).unwrap();
+        let cover = crate::cover::tests::cover([200, 0, 0]);
+        let tags = Tags {
+            track: &track,
+            number: 7,
+            cover: Some(&cover),
+        };
+        write_tags(&path, &tags).unwrap();
 
         let tag = Tag::read_from_path(&path).unwrap();
         assert_eq!(tag.title(), Some("Grüße – 夜"));
         assert_eq!(tag.artist(), Some("Künstler"));
         assert_eq!(tag.album(), Some("Album"));
         assert_eq!(tag.track(), Some(7));
+        let picture = tag.pictures().next().unwrap();
+        assert_eq!(picture.picture_type, PictureType::CoverFront);
+        assert_eq!(picture.mime_type, "image/png");
+        assert_eq!(picture.data, cover.data);
     }
 
     #[test]

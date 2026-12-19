@@ -11,12 +11,14 @@ use anyhow::{Result, anyhow};
 use audio_splitter::{
     apps::{self, Overview, display_name},
     config::Config,
+    cover::Cover,
     engine::{Engine, Outcome, Phase, Status, clock},
     tagger::TrackInfo,
 };
 use eframe::egui::{
-    self, Align, Button, CentralPanel, CollapsingHeader, Color32, Grid, IconData, Layout, RichText,
-    ScrollArea, Sense, Slider, Stroke, Ui, ViewportBuilder, ViewportCommand,
+    self, Align, Button, CentralPanel, CollapsingHeader, Color32, ColorImage, Grid, IconData,
+    Layout, Rect, RichText, ScrollArea, Sense, Slider, Stroke, TextureHandle, TextureOptions, Ui,
+    ViewportBuilder, ViewportCommand,
     containers::{
         PopupCloseBehavior,
         menu::{MenuButton, MenuConfig},
@@ -36,6 +38,8 @@ const RED: Color32 = Color32::from_rgb(220, 50, 50);
 const GREEN: Color32 = Color32::from_rgb(50, 160, 90);
 /// Unteres Ende der Pegelanzeige in dBFS.
 const METER_MIN_DB: f64 = -80.0;
+/// Kantenlänge des Covers neben dem Titel.
+const COVER_SIZE: f32 = 48.0;
 /// Abstand, in dem das offene Anwendungsmenü aktualisiert wird.
 const MENU_REFRESH: Duration = Duration::from_secs(2);
 
@@ -81,6 +85,8 @@ struct App {
     save_error: Option<String>,
     shown_phase: Phase,
     status: Status,
+    /// Angezeigtes Cover und seine Textur, falls es lesbar ist.
+    cover: Option<(Arc<Cover>, Option<TextureHandle>)>,
     overview: Overview,
     overview_error: Option<String>,
     overview_at: Option<Instant>,
@@ -96,6 +102,7 @@ impl App {
             save_error: None,
             shown_phase: Phase::Off,
             status: Status::default(),
+            cover: None,
             overview: Overview::default(),
             overview_error: None,
             overview_at: None,
@@ -119,6 +126,7 @@ impl App {
             Phase::Waiting => (AMBER, "Scharf: wartet auf Ton".to_owned()),
             Phase::Recording => (RED, format!("Nimmt auf: {}", clock(self.status.track_s))),
         };
+        self.show_cover(ui);
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
             ui.painter().circle_filled(rect.center(), 9.0, color);
@@ -137,7 +145,12 @@ impl App {
             }
             (None, _) => "Kein Titel von Windows gemeldet".to_owned(),
         };
-        ui.add(egui::Label::new(detail).truncate());
+        ui.scope(|ui| {
+            if self.cover.is_some() {
+                ui.set_max_width(ui.available_width() - COVER_SIZE - 8.0);
+            }
+            ui.add(egui::Label::new(detail).truncate());
+        });
         ui.add_space(6.0);
         self.meter(ui);
         ui.add_space(8.0);
@@ -169,6 +182,32 @@ impl App {
         for error in self.status.error.iter().chain(&self.save_error) {
             ui.add_space(4.0);
             ui.colored_label(RED, error);
+        }
+    }
+
+    /// Zeigt das aktuelle Cover oben rechts, ohne den Text zu verschieben.
+    fn show_cover(&mut self, ui: &mut Ui) {
+        let shown = self.cover.as_ref().map(|(cover, _)| cover);
+        if shown != self.status.cover.as_ref() {
+            self.cover = self.status.cover.clone().map(|cover| {
+                // Doppelt aufgelöst, damit es auch bei Skalierung scharf ist.
+                let texture = cover.preview(COVER_SIZE as u32 * 2).map(|(size, pixels)| {
+                    let image = ColorImage::from_rgba_unmultiplied(size, &pixels);
+                    ui.ctx()
+                        .load_texture("cover", image, TextureOptions::LINEAR)
+                });
+                (cover, texture)
+            });
+        }
+        if let Some((_, Some(texture))) = &self.cover {
+            let area = ui.available_rect_before_wrap();
+            let corner = pos2(area.right() - COVER_SIZE, area.top());
+            let square = Rect::from_min_size(corner, vec2(COVER_SIZE, COVER_SIZE));
+            // Breitbilder behalten ihr Seitenverhältnis.
+            let size =
+                texture.resolution_vec2() * (COVER_SIZE / texture.resolution_vec2().max_elem());
+            let rect = Rect::from_center_size(square.center(), size);
+            egui::Image::from_texture(texture).paint_at(ui, rect);
         }
     }
 
@@ -324,6 +363,11 @@ impl App {
                     "0 = beste Qualität, 9 = kleinste Datei.",
                     Slider::new(&mut config.mp3_quality, 0..=9),
                 );
+                let hint = "Bild, das Windows zum Titel anzeigt, in die MP3 einbetten.";
+                ui.label("Cover").on_hover_text(hint);
+                ui.checkbox(&mut config.embed_cover, "In die MP3 einbetten")
+                    .on_hover_text(hint);
+                ui.end_row();
                 ui.label("ffmpeg")
                     .on_hover_text("Name im PATH oder voller Pfad.");
                 ui.text_edit_singleline(&mut config.ffmpeg_path);

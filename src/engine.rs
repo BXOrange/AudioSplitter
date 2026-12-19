@@ -20,12 +20,13 @@ use anyhow::{Context, Result};
 use crate::{
     capture::Capture,
     config::Config,
+    cover::Cover,
     live::{LiveSplitter, Track, TrackSink},
     metadata::{Timeline, TitleAssigner},
     pipeline::{export, fallback_track},
     recorder::{CHANNELS, RecordingMeta, local_timestamp, spawn_smtc_poller},
     splitter::{Segment, check_ffmpeg},
-    tagger::{TrackInfo, unique_path},
+    tagger::{Tags, TrackInfo, unique_path},
 };
 
 /// Wartezeit, bevor ein ausgefallenes Audiogerät erneut geöffnet wird.
@@ -62,6 +63,7 @@ pub struct Status {
     /// Dauer des laufenden Stücks.
     pub track_s: f64,
     pub title: Option<TrackInfo>,
+    pub cover: Option<Arc<Cover>>,
     /// Gewählte Anwendungen, die gerade laufen.
     pub active_apps: BTreeSet<String>,
     /// Stücke, die gerade kodiert werden.
@@ -172,6 +174,7 @@ impl Engine {
             status.phase = Phase::Off;
             status.level_db = None;
             status.title = None;
+            status.cover = None;
             status.active_apps.clear();
         }));
     }
@@ -244,10 +247,14 @@ fn listen(shared: &Arc<Shared>, stop: &AtomicBool, writer: &mut TrackWriter) -> 
     let selected = || shared.config().apps;
     let captured = capture.run(selected, &frames, stop, |update| {
         splitter.push(update.samples, &shared.config(), writer)?;
-        let title = lock(&timeline).latest().cloned();
+        let (title, cover) = {
+            let timeline = lock(&timeline);
+            (timeline.latest().cloned(), timeline.latest_cover().cloned())
+        };
         let mut status = lock(&shared.status);
         status.level_db = Some(splitter.level_db());
         status.title = title;
+        status.cover = cover;
         status.error = update.error.map(String::from);
         status.active_apps.clone_from(update.active);
         status.track_s = splitter.track_s().unwrap_or(0.0);
@@ -338,13 +345,24 @@ impl TrackSink for TrackWriter {
             .context("Aufnahme kann nicht gespeichert werden")?;
 
         if track.audible_s < config.min_segment_s {
+            lock(&self.timeline).forget_before(track.segment.end_s);
             remove_raw(&raw)?;
             lock(&self.shared.status).add(track.audible_s, Outcome::TooShort);
             return Ok(());
         }
 
         self.number += 1;
-        let reported = self.titles.next(&track.segment, &lock(&self.timeline));
+        let reported = {
+            let mut timeline = lock(&self.timeline);
+            let reported = self.titles.next(&track.segment, &timeline);
+            // Die übrigen Bilder dieses Stücks werden nicht mehr gebraucht.
+            timeline.forget_before(track.segment.end_s);
+            reported
+        };
+        let (reported, cover) = match reported {
+            Some(playing) => (Some(playing.track), playing.cover),
+            None => (None, None),
+        };
         let manual = self.shared.manual.get(self.number as usize - 1).cloned();
         let title = manual.or(reported);
         if title.is_some() {
@@ -354,6 +372,7 @@ impl TrackSink for TrackWriter {
         }
         let job = Job {
             track: title.unwrap_or_else(|| fallback_track(self.number, &meta.started)),
+            cover: cover.filter(|_| config.embed_cover),
             number: self.number,
             seconds: track.segment.end_s - track.segment.start_s,
             raw,
@@ -372,6 +391,7 @@ struct Job {
     raw: PathBuf,
     meta: RecordingMeta,
     track: TrackInfo,
+    cover: Option<Arc<Cover>>,
     number: u32,
     seconds: f64,
     config: Config,
@@ -397,12 +417,16 @@ impl Job {
             end_s: self.seconds,
         };
         let out = self.raw.parent().unwrap_or(Path::new(""));
+        let tags = Tags {
+            track: &self.track,
+            number: self.number,
+            cover: self.cover.as_deref(),
+        };
         let path = export(
             &mut File::open(&self.raw)?,
             &self.meta,
             &segment,
-            &self.track,
-            self.number,
+            &tags,
             out,
             &self.config,
         )?;

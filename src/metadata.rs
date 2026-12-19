@@ -1,6 +1,12 @@
 //! Titel aus der Windows-Mediensteuerung (SMTC) und ihre Zuordnung zu Segmenten.
 
-use std::collections::BTreeSet;
+use std::{
+    cell::RefCell,
+    collections::BTreeSet,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use serde::{Deserialize, Serialize};
 use windows::{
@@ -9,18 +15,32 @@ use windows::{
         GlobalSystemMediaTransportControlsSessionManager as SessionManager,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
     },
+    Storage::Streams::{Buffer, DataReader, IRandomAccessStreamReference, InputStreamOptions},
     core::HSTRING,
 };
+use windows_future::AsyncStatus;
 
 use crate::{
     apps::{self, Process},
+    cover::Cover,
     splitter::Segment,
     tagger::TrackInfo,
 };
 
+/// Ein hängendes Bild darf die Titelabfrage nicht aufhalten.
+const COVER_TIMEOUT: Duration = Duration::from_secs(1);
+const MAX_COVER_BYTES: u64 = 10_000_000;
+
+/// Was gerade läuft.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NowPlaying {
+    pub track: TrackInfo,
+    pub cover: Option<Arc<Cover>>,
+}
+
 pub trait MetadataSource {
     /// Titel der laufenden Wiedergabe. Fehler und fehlende Sessions ergeben `None`.
-    fn current(&self) -> Option<TrackInfo>;
+    fn current(&self) -> Option<NowPlaying>;
 }
 
 type Selection = Box<dyn Fn() -> BTreeSet<String> + Send>;
@@ -29,13 +49,28 @@ pub struct SmtcSource {
     manager: SessionManager,
     /// Anwendungen, die aufgenommen werden. Leer heißt: alle.
     selected: Selection,
+    /// Zuletzt gelesene Bilddaten und das daraus erzeugte Cover.
+    last_cover: RefCell<(Vec<u8>, Option<Arc<Cover>>)>,
 }
 
 impl SmtcSource {
     /// Der aufrufende Thread muss COM initialisiert haben.
     pub fn new(selected: Selection) -> windows::core::Result<Self> {
         let manager = SessionManager::RequestAsync()?.join()?;
-        Ok(Self { manager, selected })
+        Ok(Self {
+            manager,
+            selected,
+            last_cover: RefCell::default(),
+        })
+    }
+
+    fn cover(&self, thumbnail: &IRandomAccessStreamReference) -> Option<Arc<Cover>> {
+        let data = read_stream(thumbnail)?;
+        let mut last = self.last_cover.borrow_mut();
+        if last.0 != data {
+            *last = (data.clone(), Cover::new(data).map(Arc::new));
+        }
+        last.1.clone()
     }
 
     /// Laufende Wiedergabe, die zu den gewählten Anwendungen passt.
@@ -60,6 +95,48 @@ impl SmtcSource {
             }
         }
         unknown
+    }
+}
+
+fn read_stream(reference: &IRandomAccessStreamReference) -> Option<Vec<u8>> {
+    let deadline = Instant::now() + COVER_TIMEOUT;
+    let opening = reference.OpenReadAsync().ok()?;
+    wait(deadline, || opening.Status())?;
+    let stream = opening.GetResults().ok()?;
+    let size = stream.Size().ok().filter(|&size| size <= MAX_COVER_BYTES)? as u32;
+    let mut data = Vec::new();
+    // Ein Aufruf darf weniger liefern als angefordert.
+    while data.len() < size as usize {
+        let missing = size - data.len() as u32;
+        let buffer = Buffer::Create(missing).ok()?;
+        let reading = stream
+            .ReadAsync(&buffer, missing, InputStreamOptions::None)
+            .ok()?;
+        wait(deadline, || reading.Status())?;
+        let buffer = reading.GetResults().ok()?;
+        let mut chunk = vec![0; buffer.Length().ok()? as usize];
+        if chunk.is_empty() {
+            return None;
+        }
+        DataReader::FromBuffer(&buffer)
+            .ok()?
+            .ReadBytes(&mut chunk)
+            .ok()?;
+        data.extend(chunk);
+    }
+    Some(data)
+}
+
+/// Wartet auf das Ende eines Windows-Aufrufs, höchstens bis `deadline`.
+fn wait(deadline: Instant, status: impl Fn() -> windows::core::Result<AsyncStatus>) -> Option<()> {
+    loop {
+        match status().ok()? {
+            AsyncStatus::Completed => return Some(()),
+            AsyncStatus::Started if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(5));
+            }
+            _ => return None,
+        }
     }
 }
 
@@ -96,17 +173,22 @@ fn owner(id: &str, selected: &BTreeSet<String>, running: &[Process]) -> Owner {
 }
 
 impl MetadataSource for SmtcSource {
-    fn current(&self) -> Option<TrackInfo> {
+    fn current(&self) -> Option<NowPlaying> {
         let session = self.session()?;
         let properties = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
         let text = |value: windows::core::Result<HSTRING>| {
             let value = value.ok()?.to_string_lossy().trim().to_owned();
             (!value.is_empty()).then_some(value)
         };
-        Some(TrackInfo {
+        let track = TrackInfo {
             title: text(properties.Title())?,
             artist: text(properties.Artist()),
             album: text(properties.AlbumTitle()),
+        };
+        let thumbnail = properties.Thumbnail().ok();
+        Some(NowPlaying {
+            track,
+            cover: thumbnail.and_then(|thumbnail| self.cover(&thumbnail)),
         })
     }
 }
@@ -115,6 +197,9 @@ impl MetadataSource for SmtcSource {
 struct Entry {
     at_s: f64,
     track: Option<TrackInfo>,
+    /// Bilder liegen nur im Speicher.
+    #[serde(skip)]
+    cover: Option<Arc<Cover>>,
 }
 
 /// Titelwechsel mit ihrer Position in der Aufnahme.
@@ -125,13 +210,23 @@ pub struct Timeline(Vec<Entry>);
 impl Timeline {
     /// Fragt die Quelle ab und vermerkt den Titel, falls er sich geändert hat.
     pub fn poll(&mut self, at_s: f64, source: &impl MetadataSource) {
-        self.record(at_s, source.current());
+        self.record_playing(at_s, source.current());
+    }
+
+    pub fn record_playing(&mut self, at_s: f64, playing: Option<NowPlaying>) {
+        let (track, cover) = match playing {
+            Some(playing) => (Some(playing.track), playing.cover),
+            None => (None, None),
+        };
+        let entry = Entry { at_s, track, cover };
+        let changed = |last: &Entry| last.track != entry.track || last.cover != entry.cover;
+        if self.0.last().is_none_or(changed) {
+            self.0.push(entry);
+        }
     }
 
     pub fn record(&mut self, at_s: f64, track: Option<TrackInfo>) {
-        if self.0.last().is_none_or(|last| last.track != track) {
-            self.0.push(Entry { at_s, track });
-        }
+        self.record_playing(at_s, track.map(|track| NowPlaying { track, cover: None }));
     }
 
     /// Zuletzt gemeldeter Titel, sofern noch etwas läuft.
@@ -139,13 +234,51 @@ impl Timeline {
         self.0.last()?.track.as_ref()
     }
 
+    /// Bild, das gerade gemeldet wird.
+    pub fn latest_cover(&self) -> Option<&Arc<Cover>> {
+        self.0.last()?.cover.as_ref()
+    }
+
+    /// Verwirft alles, was vor `at_s` endete, samt Bildern.
+    pub fn forget_before(&mut self, at_s: f64) {
+        let started = self.0.iter().take_while(|entry| entry.at_s <= at_s).count();
+        self.0.drain(..started.saturating_sub(1));
+    }
+
+    /// Einträge mit der Dauer ihrer Überlappung mit dem Segment.
+    fn overlapping(&self, segment: &Segment) -> impl Iterator<Item = (&Entry, f64)> {
+        self.0.iter().enumerate().filter_map(move |(i, entry)| {
+            let until = self.0.get(i + 1).map_or(f64::INFINITY, |next| next.at_s);
+            let overlap = until.min(segment.end_s) - entry.at_s.max(segment.start_s);
+            (overlap > 0.0).then_some((entry, overlap))
+        })
+    }
+
+    /// Erstes Bild, das im Segment zu `track` gemeldet wurde. Viele Apps zeigen
+    /// nach einem Titelwechsel kurz noch das Bild des vorherigen Stücks, deshalb
+    /// zählt `previous` nur, wenn kein anderes kam.
+    fn cover(
+        &self,
+        segment: &Segment,
+        track: &TrackInfo,
+        previous: Option<&Arc<Cover>>,
+    ) -> Option<Arc<Cover>> {
+        let covers = || {
+            self.overlapping(segment)
+                .filter(|(entry, _)| entry.track.as_ref() == Some(track))
+                .filter_map(|(entry, _)| entry.cover.as_ref())
+        };
+        covers()
+            .find(|&cover| Some(cover) != previous)
+            .or_else(|| covers().next())
+            .cloned()
+    }
+
     /// Titel mit der längsten Überlappung im Segment.
     fn dominant(&self, segment: &Segment) -> Option<&TrackInfo> {
         let mut totals: Vec<(&TrackInfo, f64)> = Vec::new();
-        for (i, entry) in self.0.iter().enumerate() {
-            let until = self.0.get(i + 1).map_or(f64::INFINITY, |next| next.at_s);
-            let overlap = until.min(segment.end_s) - entry.at_s.max(segment.start_s);
-            let Some(track) = entry.track.as_ref().filter(|_| overlap > 0.0) else {
+        for (entry, overlap) in self.overlapping(segment) {
+            let Some(track) = &entry.track else {
                 continue;
             };
             match totals.iter_mut().find(|(known, _)| *known == track) {
@@ -163,19 +296,24 @@ impl Timeline {
 /// Vergibt Titel an aufeinanderfolgende Segmente.
 #[derive(Default)]
 pub struct TitleAssigner {
-    previous: Option<TrackInfo>,
+    previous: Option<NowPlaying>,
 }
 
 impl TitleAssigner {
     /// `None` heißt: Fallback-Namen verwenden, weil kein Titel bekannt ist oder
     /// er sich seit dem letzten Segment nicht geändert hat (dann stammt er
     /// vermutlich nicht von diesem Stück).
-    pub fn next(&mut self, segment: &Segment, timeline: &Timeline) -> Option<TrackInfo> {
+    pub fn next(&mut self, segment: &Segment, timeline: &Timeline) -> Option<NowPlaying> {
         let track = timeline.dominant(segment)?;
-        if self.previous.as_ref() == Some(track) {
+        let previous = self.previous.as_ref();
+        if previous.is_some_and(|previous| previous.track == *track) {
             return None;
         }
-        self.previous = Some(track.clone());
+        let previous_cover = previous.and_then(|previous| previous.cover.as_ref());
+        self.previous = Some(NowPlaying {
+            track: track.clone(),
+            cover: timeline.cover(segment, track, previous_cover),
+        });
         self.previous.clone()
     }
 }
@@ -185,7 +323,7 @@ pub fn assign_titles(segments: &[Segment], timeline: &Timeline) -> Vec<Option<Tr
     let mut titles = TitleAssigner::default();
     segments
         .iter()
-        .map(|segment| titles.next(segment, timeline))
+        .map(|segment| Some(titles.next(segment, timeline)?.track))
         .collect()
 }
 
@@ -194,6 +332,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+    use crate::cover::tests::cover;
 
     /// Liefert bei jeder Abfrage den nächsten Titel, danach keinen mehr.
     struct FakeSource {
@@ -202,13 +341,13 @@ mod tests {
     }
 
     impl MetadataSource for FakeSource {
-        fn current(&self) -> Option<TrackInfo> {
+        fn current(&self) -> Option<NowPlaying> {
             let i = self.next.replace(self.next.get() + 1);
-            self.titles
-                .get(i)
-                .copied()
-                .flatten()
-                .map(TrackInfo::from_title)
+            let title = self.titles.get(i).copied().flatten()?;
+            Some(NowPlaying {
+                track: TrackInfo::from_title(title),
+                cover: None,
+            })
         }
     }
 
@@ -291,6 +430,86 @@ mod tests {
             (21.0, None),
         ]);
         assert_eq!(found, titles([Some("A"), None, None]));
+    }
+
+    const RED: [u8; 3] = [200, 0, 0];
+    const GREEN: [u8; 3] = [0, 200, 0];
+    const BLUE: [u8; 3] = [0, 0, 200];
+
+    /// Zeitleiste aus `(Zeit, Titel, Bildfarbe)`.
+    fn with_covers(entries: &[(f64, &str, Option<[u8; 3]>)]) -> Timeline {
+        let mut timeline = Timeline::default();
+        for &(at_s, title, color) in entries {
+            let playing = NowPlaying {
+                track: TrackInfo::from_title(title),
+                cover: color.map(|color| Arc::new(cover(color))),
+            };
+            timeline.record_playing(at_s, Some(playing));
+        }
+        timeline
+    }
+
+    /// Cover für zwei Segmente, 0 bis 20 s und 23 bis 43 s.
+    fn covers(entries: &[(f64, &str, Option<[u8; 3]>)]) -> [Option<Cover>; 2] {
+        let timeline = with_covers(entries);
+        let mut titles = TitleAssigner::default();
+        [0.0, 23.0].map(|start_s| {
+            let segment = Segment {
+                start_s,
+                end_s: start_s + 20.0,
+            };
+            let playing = titles.next(&segment, &timeline)?;
+            playing.cover.map(Arc::unwrap_or_clone)
+        })
+    }
+
+    #[test]
+    fn first_cover_of_a_segment_wins() {
+        let found = covers(&[
+            (0.0, "A", None),
+            (1.0, "A", Some(RED)),
+            (9.0, "A", Some(BLUE)),
+            (22.0, "B", Some(GREEN)),
+            (30.0, "B", Some(RED)),
+        ]);
+        assert_eq!(found, [Some(cover(RED)), Some(cover(GREEN))]);
+    }
+
+    #[test]
+    fn leftover_cover_of_the_previous_track_is_skipped() {
+        let found = covers(&[
+            (0.0, "A", Some(RED)),
+            (23.0, "B", Some(RED)),
+            (24.0, "B", Some(GREEN)),
+        ]);
+        assert_eq!(found, [Some(cover(RED)), Some(cover(GREEN))]);
+    }
+
+    #[test]
+    fn tracks_of_one_album_share_their_cover() {
+        let found = covers(&[(0.0, "A", Some(RED)), (23.0, "B", Some(RED))]);
+        assert_eq!(found, [Some(cover(RED)), Some(cover(RED))]);
+    }
+
+    #[test]
+    fn covers_of_other_titles_are_ignored() {
+        let found = covers(&[(0.0, "Werbung", Some(BLUE)), (3.0, "A", Some(RED))]);
+        assert_eq!(found, [Some(cover(RED)), None]);
+    }
+
+    #[test]
+    fn finished_entries_are_forgotten() {
+        let mut timeline = with_covers(&[
+            (0.0, "A", Some(RED)),
+            (9.0, "A", Some(BLUE)),
+            (22.0, "B", Some(GREEN)),
+        ]);
+        timeline.forget_before(20.0);
+        // Was bei 20 s noch läuft, bleibt.
+        assert_eq!(timeline.0.len(), 2);
+        assert_eq!(timeline.0[0].at_s, 9.0);
+        timeline.forget_before(0.0);
+        assert_eq!(timeline.0.len(), 2);
     }
 
     #[test]

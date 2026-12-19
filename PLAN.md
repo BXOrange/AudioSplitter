@@ -120,6 +120,11 @@ Siehe Verifikation. Danach `cargo build --release` und eine kurze README mit Ins
 - Ein Stream pro Anwendung (`capture.rs`), zeitgleich gemischt (`mixer.rs`). Anwendungen dürfen während der Aufnahme starten und enden.
 - Titel laufender, nicht gewählter Anwendungen werden ignoriert, soweit Windows das Programm erkennen lässt.
 
+### Phase 10: Cover (nachträglich ergänzt)
+- Bild aus der Windows-Mediensteuerung (`cover.rs`), bei jeder Titelabfrage mitgelesen.
+- Pro Stück zählt das erste Bild. Ein vom vorherigen Stück übernommenes zählt nur, wenn kein anderes kommt.
+- Abschaltbar mit `embed_cover`, Anzeige neben dem Titel.
+
 ## Verifikation
 
 1. **Automatisch:** `cargo test` und clippy ohne Fehler. `tests/pipeline.rs` baut 3 × 20 s Ton mit 3 s Stille und erwartet drei getaggte MP3s von je ca. 20–21 s.

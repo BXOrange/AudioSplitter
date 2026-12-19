@@ -81,6 +81,10 @@ Wird alles aufgenommen, vorher andere Tonquellen stummschalten, auch Systemklän
 
 Die Titel kommen aus der Windows-Mediensteuerung. Zeigt das Lautstärke-Flyout beim Abspielen keinen Titel an, liefert die App keine Daten. Titel angehaltener Apps werden ignoriert. Das Stück heißt dann `Track 01 <Startzeit>`, ebenso wenn sich der Titel seit dem vorherigen Stück nicht geändert hat.
 
+## Cover
+
+Liefert die App ein Bild, wird es als Cover in die MP3 eingebettet. Meldet sie während eines Stücks mehrere, zählt das erste. Es ist dasselbe Vorschaubild wie im Lautstärke-Flyout, also meist klein. Stücke mit Fallback-Namen und mit `process` gerettete Aufnahmen haben kein Cover. Abschalten lässt es sich im Fenster oder mit `embed_cover = false`.
+
 ## Einstellungen
 
 Alle Schwellen stehen kommentiert in `config.toml`. Verwendet wird die Datei im aktuellen Ordner, sonst die neben dem Programm, oder die mit `--config` angegebene.

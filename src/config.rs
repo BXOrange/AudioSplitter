@@ -23,6 +23,7 @@ pub struct Config {
     pub min_segment_s: f64,
     pub keep_silence_s: f64,
     pub mp3_quality: u8,
+    pub embed_cover: bool,
     pub smtc_poll_ms: u64,
     pub ffmpeg_path: String,
 }
@@ -38,6 +39,7 @@ impl Default for Config {
             min_segment_s: 10.0,
             keep_silence_s: 0.5,
             mp3_quality: 2,
+            embed_cover: true,
             smtc_poll_ms: 500,
             ffmpeg_path: "ffmpeg".into(),
         }
@@ -98,6 +100,8 @@ min_segment_s = {}
 keep_silence_s = {}
 # LAME-VBR-Qualität: 0 = beste, 9 = kleinste Datei
 mp3_quality = {}
+# Cover aus der Windows-Mediensteuerung in die MP3 einbetten
+embed_cover = {}
 # Abstand der Titelabfragen während der Aufnahme (Millisekunden)
 smtc_poll_ms = {}
 # Name im PATH oder voller Pfad
@@ -111,6 +115,7 @@ ffmpeg_path = {}
             number(self.min_segment_s),
             number(self.keep_silence_s),
             self.mp3_quality,
+            self.embed_cover,
             self.smtc_poll_ms,
             text(&self.ffmpeg_path),
         )

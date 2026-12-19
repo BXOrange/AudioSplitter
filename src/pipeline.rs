@@ -14,7 +14,7 @@ use crate::{
     recorder::{RecordingMeta, decode},
     silence::{Gap, GapFinder},
     splitter::{Segment, encode_mp3, plan_segments},
-    tagger::{TrackInfo, unique_path, write_tags},
+    tagger::{Tags, TrackInfo, unique_path, write_tags},
 };
 
 /// Schneidet, kodiert und taggt `raw`. Titel aus `manual` haben Vorrang vor SMTC.
@@ -41,9 +41,13 @@ pub fn process(
             .cloned()
             .or(title)
             .unwrap_or_else(|| fallback_track(number, &meta.started));
-        outputs.push(export(
-            &mut file, meta, segment, &track, number, out, config,
-        )?);
+        // Cover gibt es nur während der laufenden Aufnahme.
+        let tags = Tags {
+            track: &track,
+            number,
+            cover: None,
+        };
+        outputs.push(export(&mut file, meta, segment, &tags, out, config)?);
     }
     Ok(outputs)
 }
@@ -58,12 +62,11 @@ pub fn export(
     raw: &mut File,
     meta: &RecordingMeta,
     segment: &Segment,
-    track: &TrackInfo,
-    number: u32,
+    tags: &Tags,
     out: &Path,
     config: &Config,
 ) -> Result<PathBuf> {
-    let output = unique_path(out, &track.file_stem(), "mp3");
+    let output = unique_path(out, &tags.track.file_stem(), "mp3");
     let frame_bytes = meta.channels as u64 * size_of::<f32>() as u64;
     let offset = |s: f64| (s * f64::from(meta.sample_rate)).round() as u64 * frame_bytes;
     let start = offset(segment.start_s);
@@ -77,7 +80,7 @@ pub fn export(
         meta.channels,
         &output,
     )?;
-    write_tags(&output, track, number)?;
+    write_tags(&output, tags)?;
     Ok(output)
 }
 
