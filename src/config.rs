@@ -4,10 +4,12 @@ use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
+use toml::Value;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub out_dir: String,
     pub threshold_db: f64,
     pub min_gap_s: f64,
     pub block_ms: u32,
@@ -21,6 +23,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            out_dir: "aufnahmen".into(),
             threshold_db: -45.0,
             min_gap_s: 2.0,
             block_ms: 50,
@@ -46,6 +49,49 @@ impl Config {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("{} kann nicht gelesen werden", path.display()))?;
         Self::parse(&text).with_context(|| format!("{} ist ungültig", path.display()))
+    }
+
+    /// Schreibt alle Einstellungen samt Erklärungen nach `path`.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        std::fs::write(path, self.to_toml())
+            .with_context(|| format!("{} kann nicht gespeichert werden", path.display()))
+    }
+
+    fn to_toml(&self) -> String {
+        // Regler liefern sonst Werte wie 0.30000000000000004.
+        let number = |value: f64| Value::Float((value * 1000.0).round() / 1000.0);
+        let text = |value: &str| Value::String(value.into());
+        format!(
+            "\
+# Zielordner, relativ zum aktuellen Ordner (GUI: zum Ordner dieser Datei)
+out_dir = {}
+# Pegel unterhalb dieser Schwelle gilt als Stille (dBFS, RMS pro Block)
+threshold_db = {}
+# Mindestdauer einer Lücke, an der geschnitten wird (Sekunden)
+min_gap_s = {}
+# Blocklänge der Pegelmessung (Millisekunden)
+block_ms = {}
+# Kürzere Segmente werden verworfen (Sekunden, ohne Stille am Rand)
+min_segment_s = {}
+# So viel Stille bleibt höchstens an jedem Segmentrand (Sekunden)
+keep_silence_s = {}
+# LAME-VBR-Qualität: 0 = beste, 9 = kleinste Datei
+mp3_quality = {}
+# Abstand der Titelabfragen während der Aufnahme (Millisekunden)
+smtc_poll_ms = {}
+# Name im PATH oder voller Pfad
+ffmpeg_path = {}
+",
+            text(&self.out_dir),
+            number(self.threshold_db),
+            number(self.min_gap_s),
+            self.block_ms,
+            number(self.min_segment_s),
+            number(self.keep_silence_s),
+            self.mp3_quality,
+            self.smtc_poll_ms,
+            text(&self.ffmpeg_path),
+        )
     }
 
     fn parse(text: &str) -> Result<Self> {
@@ -81,6 +127,21 @@ mod tests {
     fn shipped_config_matches_defaults() {
         let config = Config::parse(include_str!("../config.toml")).unwrap();
         assert_eq!(config, Config::default());
+    }
+
+    #[test]
+    fn saved_config_keeps_comments_and_values() {
+        let shipped = include_str!("../config.toml").replace("\r\n", "\n");
+        assert_eq!(Config::default().to_toml(), shipped);
+
+        let config = Config {
+            out_dir: r#"D:\Müller's "Musik""#.into(),
+            keep_silence_s: 0.1 + 0.2,
+            ..Config::default()
+        };
+        let reloaded = Config::parse(&config.to_toml()).unwrap();
+        assert_eq!(reloaded.out_dir, config.out_dir);
+        assert_eq!(reloaded.keep_silence_s, 0.3);
     }
 
     #[test]

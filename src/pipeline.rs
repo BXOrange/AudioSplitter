@@ -11,13 +11,11 @@ use anyhow::{Context, Result};
 use crate::{
     config::Config,
     metadata::assign_titles,
-    recorder::RecordingMeta,
+    recorder::{RecordingMeta, decode},
     silence::{Gap, GapFinder},
-    splitter::{encode_mp3, plan_segments},
+    splitter::{Segment, encode_mp3, plan_segments},
     tagger::{TrackInfo, unique_path, write_tags},
 };
-
-const SAMPLE_BYTES: usize = size_of::<f32>();
 
 /// Schneidet, kodiert und taggt `raw`. Titel aus `manual` haben Vorrang vor SMTC.
 /// Liefert die erzeugten Dateien.
@@ -38,28 +36,49 @@ pub fn process(
     let mut outputs = Vec::new();
     for (i, (segment, title)) in segments.iter().zip(titles).enumerate() {
         let number = i as u32 + 1;
-        let track = manual.get(i).cloned().or(title).unwrap_or_else(|| {
-            TrackInfo::from_title(format!("Track {number:02} {}", meta.started))
-        });
-        let output = unique_path(out, &track.file_stem(), "mp3");
-
-        let frame_bytes = meta.channels as u64 * SAMPLE_BYTES as u64;
-        let offset = |s: f64| (s * f64::from(meta.sample_rate)).round() as u64 * frame_bytes;
-        let start = offset(segment.start_s);
-        file.seek(SeekFrom::Start(start))?;
-        let mut pcm = (&mut file).take(offset(segment.end_s) - start);
-        encode_mp3(
-            &config.ffmpeg_path,
-            config.mp3_quality,
-            &mut pcm,
-            meta.sample_rate,
-            meta.channels,
-            &output,
-        )?;
-        write_tags(&output, &track, number)?;
-        outputs.push(output);
+        let track = manual
+            .get(i)
+            .cloned()
+            .or(title)
+            .unwrap_or_else(|| fallback_track(number, &meta.started));
+        outputs.push(export(
+            &mut file, meta, segment, &track, number, out, config,
+        )?);
     }
     Ok(outputs)
+}
+
+/// Name für Stücke ohne bekannten Titel.
+pub fn fallback_track(number: u32, started: &str) -> TrackInfo {
+    TrackInfo::from_title(format!("Track {number:02} {started}"))
+}
+
+/// Kodiert einen Ausschnitt der Rohaufnahme und taggt ihn. Liefert den Pfad der MP3.
+pub fn export(
+    raw: &mut File,
+    meta: &RecordingMeta,
+    segment: &Segment,
+    track: &TrackInfo,
+    number: u32,
+    out: &Path,
+    config: &Config,
+) -> Result<PathBuf> {
+    let output = unique_path(out, &track.file_stem(), "mp3");
+    let frame_bytes = meta.channels as u64 * size_of::<f32>() as u64;
+    let offset = |s: f64| (s * f64::from(meta.sample_rate)).round() as u64 * frame_bytes;
+    let start = offset(segment.start_s);
+    raw.seek(SeekFrom::Start(start))?;
+    let mut pcm = raw.take(offset(segment.end_s) - start);
+    encode_mp3(
+        &config.ffmpeg_path,
+        config.mp3_quality,
+        &mut pcm,
+        meta.sample_rate,
+        meta.channels,
+        &output,
+    )?;
+    write_tags(&output, track, number)?;
+    Ok(output)
 }
 
 /// Sucht Lücken blockweise, damit lange Aufnahmen nicht in den Speicher müssen.
@@ -82,13 +101,7 @@ fn analyze(raw: &Path, meta: &RecordingMeta, config: &Config) -> Result<(Vec<Gap
         if bytes.is_empty() {
             return Ok(finder.finish());
         }
-        let samples: Vec<f32> = bytes
-            .as_chunks::<SAMPLE_BYTES>()
-            .0
-            .iter()
-            .map(|b| f32::from_le_bytes(*b))
-            .collect();
-        finder.push(&samples);
+        finder.push(&decode(&bytes));
     }
 }
 

@@ -1,0 +1,471 @@
+//! Hintergrundbetrieb für die GUI: hört im scharfen Zustand mit und speichert
+//! jedes Stück, sobald es zu Ende ist.
+
+use std::{
+    fs::File,
+    io::{BufWriter, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc,
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+use anyhow::{Context, Result};
+
+use crate::{
+    config::Config,
+    live::{LiveSplitter, Track, TrackSink},
+    metadata::{Timeline, TitleAssigner},
+    pipeline::{export, fallback_track},
+    recorder::{
+        CHANNELS, LoopbackStream, RecordingMeta, decode, local_timestamp, spawn_smtc_poller,
+    },
+    splitter::{Segment, check_ffmpeg},
+    tagger::{TrackInfo, unique_path},
+};
+
+/// Wartezeit, bevor ein ausgefallenes Audiogerät erneut geöffnet wird.
+const RETRY_AFTER: Duration = Duration::from_secs(2);
+const HISTORY_LEN: usize = 200;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Phase {
+    #[default]
+    Off,
+    /// Scharf, aber noch kein Ton.
+    Waiting,
+    Recording,
+}
+
+#[derive(Debug, Clone)]
+pub enum Outcome {
+    Saved(PathBuf),
+    /// Kürzer als `min_segment_s`.
+    TooShort,
+    Failed(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct HistoryEntry {
+    pub seconds: f64,
+    pub outcome: Outcome,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Status {
+    pub phase: Phase,
+    pub level_db: Option<f64>,
+    /// Dauer des laufenden Stücks.
+    pub track_s: f64,
+    pub title: Option<TrackInfo>,
+    /// Stücke, die gerade kodiert werden.
+    pub encoding: usize,
+    /// Neueste zuletzt.
+    pub history: Vec<HistoryEntry>,
+    pub error: Option<String>,
+}
+
+impl Status {
+    fn add(&mut self, seconds: f64, outcome: Outcome) {
+        self.history.push(HistoryEntry { seconds, outcome });
+        let excess = self.history.len().saturating_sub(HISTORY_LEN);
+        self.history.drain(..excess);
+    }
+}
+
+struct Shared {
+    status: Mutex<Status>,
+    config: Mutex<Config>,
+    /// Bezugsordner für ein relatives `out_dir`.
+    base: PathBuf,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Shared {
+    fn config(&self) -> Config {
+        lock(&self.config).clone()
+    }
+
+    fn out_dir(&self, config: &Config) -> PathBuf {
+        self.base.join(&config.out_dir)
+    }
+}
+
+pub struct Engine {
+    shared: Arc<Shared>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Engine {
+    pub fn new(config: Config, base: PathBuf) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                status: Mutex::default(),
+                config: Mutex::new(config),
+                base,
+            }),
+            stop: Arc::default(),
+            thread: None,
+        }
+    }
+
+    pub fn status(&self) -> Status {
+        lock(&self.shared.status).clone()
+    }
+
+    pub fn out_dir(&self) -> PathBuf {
+        self.shared.out_dir(&self.shared.config())
+    }
+
+    /// Übernimmt neue Einstellungen, auch während der Aufnahme.
+    pub fn set_config(&self, config: Config) {
+        *lock(&self.shared.config) = config;
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
+    /// Unscharf geschaltet, speichert aber noch das letzte Stück.
+    pub fn is_stopping(&self) -> bool {
+        self.is_running() && self.stop.load(Ordering::Relaxed)
+    }
+
+    pub fn arm(&mut self) {
+        if self.is_running() {
+            return;
+        }
+        {
+            let mut status = lock(&self.shared.status);
+            status.error = None;
+            status.phase = Phase::Waiting;
+        }
+        self.stop = Arc::default();
+        let (shared, stop) = (self.shared.clone(), self.stop.clone());
+        self.thread = Some(thread::spawn(move || {
+            if let Err(err) = run(&shared, &stop) {
+                lock(&shared.status).error = Some(format!("{err:#}"));
+            }
+            let mut status = lock(&shared.status);
+            status.phase = Phase::Off;
+            status.level_db = None;
+            status.title = None;
+        }));
+    }
+
+    /// Beendet das Mithören. Ein laufendes Stück wird noch gespeichert.
+    pub fn disarm(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// Wie `disarm`, wartet aber, bis alles gespeichert ist.
+    pub fn shutdown(&mut self) {
+        self.disarm();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn run(shared: &Arc<Shared>, stop: &AtomicBool) -> Result<()> {
+    check_ffmpeg(&shared.config().ffmpeg_path)?;
+    // Kodieren darf das Mithören nicht aufhalten.
+    let (jobs, queue) = mpsc::channel::<Job>();
+    let encoder_shared = shared.clone();
+    let encoder = thread::spawn(move || {
+        for job in queue {
+            job.run(&encoder_shared);
+        }
+    });
+
+    let mut writer = TrackWriter::new(shared.clone(), jobs);
+    while !stop.load(Ordering::Relaxed) {
+        if let Err(err) = listen(shared, stop, &mut writer) {
+            {
+                let mut status = lock(&shared.status);
+                status.error = Some(format!("{err:#}"));
+                status.phase = Phase::Waiting;
+                status.level_db = None;
+            }
+            for _ in 0..RETRY_AFTER.as_millis() / 100 {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+    drop(writer);
+    let _ = encoder.join();
+    Ok(())
+}
+
+/// Hört mit, bis `stop` gesetzt wird oder das Gerät ausfällt.
+fn listen(shared: &Arc<Shared>, stop: &AtomicBool, writer: &mut TrackWriter) -> Result<()> {
+    let stream = LoopbackStream::open()?;
+    let sr = stream.sample_rate;
+    lock(&shared.status).error = None;
+
+    let frames = Arc::new(AtomicU64::new(0));
+    let finished = Arc::new(AtomicBool::new(false));
+    let timeline = Arc::default();
+    let poll = Duration::from_millis(shared.config().smtc_poll_ms);
+    spawn_smtc_poller(poll, sr, &frames, &timeline, &finished);
+    writer.sample_rate = sr;
+    writer.timeline = timeline.clone();
+
+    let mut splitter = LiveSplitter::new(CHANNELS, sr);
+    let captured = stream.capture(&frames, stop, |bytes| {
+        splitter.push(&decode(bytes), &shared.config(), writer)?;
+        let title = lock(&timeline).latest().cloned();
+        let mut status = lock(&shared.status);
+        status.level_db = Some(splitter.level_db());
+        status.title = title;
+        status.track_s = splitter.track_s().unwrap_or(0.0);
+        status.phase = match splitter.track_s() {
+            Some(_) => Phase::Recording,
+            None => Phase::Waiting,
+        };
+        Ok(())
+    });
+    finished.store(true, Ordering::Relaxed);
+    let closed = splitter.finish(&shared.config(), writer);
+    captured.and(closed)
+}
+
+struct OpenTrack {
+    raw: PathBuf,
+    file: BufWriter<File>,
+    meta: RecordingMeta,
+}
+
+/// Schreibt jedes Stück in eine Rohdatei und reicht es zum Kodieren weiter.
+struct TrackWriter {
+    shared: Arc<Shared>,
+    jobs: mpsc::Sender<Job>,
+    sample_rate: u32,
+    timeline: Arc<Mutex<Timeline>>,
+    titles: TitleAssigner,
+    number: u32,
+    open: Option<OpenTrack>,
+}
+
+impl TrackWriter {
+    fn new(shared: Arc<Shared>, jobs: mpsc::Sender<Job>) -> Self {
+        Self {
+            shared,
+            jobs,
+            sample_rate: 0,
+            timeline: Arc::default(),
+            titles: TitleAssigner::default(),
+            number: 0,
+            open: None,
+        }
+    }
+}
+
+impl TrackSink for TrackWriter {
+    fn start(&mut self, config: &Config) -> Result<()> {
+        let out = self.shared.out_dir(config);
+        std::fs::create_dir_all(&out)
+            .with_context(|| format!("{} kann nicht angelegt werden", out.display()))?;
+        let meta = RecordingMeta {
+            sample_rate: self.sample_rate,
+            channels: CHANNELS,
+            started: local_timestamp(),
+            timeline: Timeline::default(),
+        };
+        let raw = unique_path(&out, &format!("aufnahme {}", meta.started), "f32");
+        let file = File::create(&raw)
+            .with_context(|| format!("{} kann nicht angelegt werden", raw.display()))?;
+        // Schon jetzt speichern, damit die Rohdatei auch nach einem Absturz nutzbar ist.
+        meta.save(&raw)?;
+        self.open = Some(OpenTrack {
+            raw,
+            file: BufWriter::new(file),
+            meta,
+        });
+        Ok(())
+    }
+
+    fn write(&mut self, samples: &[f32]) -> Result<()> {
+        let open = self.open.as_mut().context("Kein Stück geöffnet")?;
+        for sample in samples {
+            open.file
+                .write_all(&sample.to_le_bytes())
+                .context("Aufnahme kann nicht geschrieben werden")?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, track: Track, config: &Config) -> Result<()> {
+        let OpenTrack {
+            raw,
+            file,
+            mut meta,
+        } = self.open.take().context("Kein Stück geöffnet")?;
+        file.into_inner()
+            .map_err(|err| err.into_error())
+            .context("Aufnahme kann nicht gespeichert werden")?;
+
+        if track.audible_s < config.min_segment_s {
+            remove_raw(&raw)?;
+            lock(&self.shared.status).add(track.audible_s, Outcome::TooShort);
+            return Ok(());
+        }
+
+        self.number += 1;
+        let title = self.titles.next(&track.segment, &lock(&self.timeline));
+        if title.is_some() {
+            // Damit `process` den Titel kennt, falls das Kodieren scheitert.
+            meta.timeline.record(0.0, title.clone());
+            meta.save(&raw)?;
+        }
+        let job = Job {
+            track: title.unwrap_or_else(|| fallback_track(self.number, &meta.started)),
+            number: self.number,
+            seconds: track.segment.end_s - track.segment.start_s,
+            raw,
+            meta,
+            config: config.clone(),
+        };
+        lock(&self.shared.status).encoding += 1;
+        self.jobs
+            .send(job)
+            .ok()
+            .context("Kodierung läuft nicht mehr")
+    }
+}
+
+struct Job {
+    raw: PathBuf,
+    meta: RecordingMeta,
+    track: TrackInfo,
+    number: u32,
+    seconds: f64,
+    config: Config,
+}
+
+impl Job {
+    fn run(self, shared: &Shared) {
+        let outcome = match self.encode() {
+            Ok(path) => Outcome::Saved(path),
+            Err(err) => Outcome::Failed(format!(
+                "{err:#}. Die Rohaufnahme bleibt erhalten: {}",
+                self.raw.display()
+            )),
+        };
+        let mut status = lock(&shared.status);
+        status.encoding -= 1;
+        status.add(self.seconds, outcome);
+    }
+
+    fn encode(&self) -> Result<PathBuf> {
+        let segment = Segment {
+            start_s: 0.0,
+            end_s: self.seconds,
+        };
+        let out = self.raw.parent().unwrap_or(Path::new(""));
+        let path = export(
+            &mut File::open(&self.raw)?,
+            &self.meta,
+            &segment,
+            &self.track,
+            self.number,
+            out,
+            &self.config,
+        )?;
+        remove_raw(&self.raw)?;
+        Ok(path)
+    }
+}
+
+fn remove_raw(raw: &Path) -> Result<()> {
+    std::fs::remove_file(raw)
+        .and_then(|()| std::fs::remove_file(RecordingMeta::path_for(raw)))
+        .with_context(|| format!("{} kann nicht gelöscht werden", raw.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SR: u32 = 8_000;
+
+    /// Speist Abschnitte `(Dauer, Amplitude)` ein und wartet auf das Kodieren.
+    fn run(config: Config, base: &Path, parts: &[(u32, f32)], timeline: Timeline) -> Status {
+        let shared = Engine::new(config.clone(), base.to_owned()).shared;
+        let (jobs, queue) = mpsc::channel::<Job>();
+        let mut writer = TrackWriter::new(shared.clone(), jobs);
+        writer.sample_rate = SR;
+        writer.timeline = Arc::new(Mutex::new(timeline));
+        let mut splitter = LiveSplitter::new(CHANNELS, SR);
+        for &(seconds, amplitude) in parts {
+            let samples: Vec<f32> = (0..seconds * SR * u32::from(CHANNELS))
+                .map(|n| (n as f32 * 0.1).sin() * amplitude)
+                .collect();
+            splitter.push(&samples, &config, &mut writer).unwrap();
+        }
+        splitter.finish(&config, &mut writer).unwrap();
+        drop(writer);
+        queue.iter().for_each(|job| job.run(&shared));
+        lock(&shared.status).clone()
+    }
+
+    const PARTS: &[(u32, f32)] = &[(3, 0.0), (4, 0.5), (3, 0.0), (1, 0.5), (3, 0.0), (5, 0.5)];
+
+    #[test]
+    fn saves_each_track_and_discards_short_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            min_segment_s: 2.0,
+            ..Config::default()
+        };
+        let mut timeline = Timeline::default();
+        timeline.record(0.0, Some(TrackInfo::from_title("Eins")));
+        let status = run(config, dir.path(), PARTS, timeline);
+
+        assert_eq!(status.encoding, 0);
+        let names: Vec<_> = status
+            .history
+            .iter()
+            .filter_map(|entry| match &entry.outcome {
+                Outcome::Saved(path) => path.file_name()?.to_str(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names.len(), 2, "{:?}", status.history);
+        assert_eq!(names[0], "Eins.mp3");
+        // Unveränderter Titel: zweites Stück bekommt den Fallback.
+        assert!(names[1].starts_with("Track 02 "), "{names:?}");
+        assert!(
+            status
+                .history
+                .iter()
+                .any(|e| matches!(e.outcome, Outcome::TooShort))
+        );
+        // Nur die beiden MP3s bleiben übrig.
+        assert_eq!(dir.path().join("aufnahmen").read_dir().unwrap().count(), 2);
+    }
+
+    #[test]
+    fn failed_encoding_keeps_the_raw_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            min_segment_s: 2.0,
+            ffmpeg_path: "gibt-es-nicht".into(),
+            ..Config::default()
+        };
+        let status = run(config, dir.path(), &PARTS[..2], Timeline::default());
+        assert!(matches!(status.history[0].outcome, Outcome::Failed(_)));
+        assert_eq!(dir.path().join("aufnahmen").read_dir().unwrap().count(), 2);
+    }
+}

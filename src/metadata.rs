@@ -72,6 +72,11 @@ impl Timeline {
         }
     }
 
+    /// Zuletzt gemeldeter Titel, sofern noch etwas läuft.
+    pub fn latest(&self) -> Option<&TrackInfo> {
+        self.0.last()?.track.as_ref()
+    }
+
     /// Titel mit der längsten Überlappung im Segment.
     fn dominant(&self, segment: &Segment) -> Option<&TrackInfo> {
         let mut totals: Vec<(&TrackInfo, f64)> = Vec::new();
@@ -93,21 +98,32 @@ impl Timeline {
     }
 }
 
-/// Ordnet jedem Segment einen Titel zu. `None` heißt: Fallback-Namen verwenden,
-/// weil kein Titel bekannt ist oder er sich seit dem letzten Segment nicht
-/// geändert hat (dann stammt er vermutlich nicht von diesem Stück).
+/// Vergibt Titel an aufeinanderfolgende Segmente.
+#[derive(Default)]
+pub struct TitleAssigner {
+    previous: Option<TrackInfo>,
+}
+
+impl TitleAssigner {
+    /// `None` heißt: Fallback-Namen verwenden, weil kein Titel bekannt ist oder
+    /// er sich seit dem letzten Segment nicht geändert hat (dann stammt er
+    /// vermutlich nicht von diesem Stück).
+    pub fn next(&mut self, segment: &Segment, timeline: &Timeline) -> Option<TrackInfo> {
+        let track = timeline.dominant(segment)?;
+        if self.previous.as_ref() == Some(track) {
+            return None;
+        }
+        self.previous = Some(track.clone());
+        self.previous.clone()
+    }
+}
+
+/// Ordnet jedem Segment einen Titel zu, siehe [`TitleAssigner::next`].
 pub fn assign_titles(segments: &[Segment], timeline: &Timeline) -> Vec<Option<TrackInfo>> {
-    let mut previous = None;
+    let mut titles = TitleAssigner::default();
     segments
         .iter()
-        .map(|segment| {
-            let track = timeline.dominant(segment);
-            let is_new = track.is_some() && track != previous;
-            if is_new {
-                previous = track;
-            }
-            track.filter(|_| is_new).cloned()
-        })
+        .map(|segment| titles.next(segment, timeline))
         .collect()
 }
 

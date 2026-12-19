@@ -81,6 +81,41 @@ impl LoopbackStream {
     }
 }
 
+impl LoopbackStream {
+    /// Reicht die laufende Aufnahme an `sink` weiter, bis `stop` gesetzt wird.
+    /// Bleiben Pakete aus, werden Nullen eingefügt. `frames` zählt mit.
+    pub fn capture(
+        &self,
+        frames: &AtomicU64,
+        stop: &AtomicBool,
+        mut sink: impl FnMut(&[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let bytes_per_frame = CHANNELS as usize * size_of::<f32>();
+        let start = Instant::now();
+        let mut last_packet = start;
+        let mut written = 0u64;
+        let mut buffer = VecDeque::new();
+        while !stop.load(Ordering::Relaxed) {
+            if self.read_available(&mut buffer)? > 0 {
+                last_packet = Instant::now();
+            } else if last_packet.elapsed() >= IDLE_AFTER {
+                // Nur bei echtem Ausbleiben auffüllen. Eine leicht abweichende
+                // Geräteuhr darf keine Nullen mitten in die Musik setzen.
+                let missing = padding_frames(start.elapsed(), written, self.sample_rate);
+                buffer.resize(missing as usize * bytes_per_frame, 0);
+            }
+            if !buffer.is_empty() {
+                written += (buffer.len() / bytes_per_frame) as u64;
+                sink(buffer.make_contiguous())?;
+                buffer.clear();
+                frames.store(written, Ordering::Relaxed);
+            }
+            thread::sleep(POLL_INTERVAL);
+        }
+        Ok(())
+    }
+}
+
 impl Drop for LoopbackStream {
     fn drop(&mut self) {
         let _ = self.client.stop_stream();
@@ -117,6 +152,12 @@ impl RecordingMeta {
         std::fs::write(&path, serde_json::to_string_pretty(self)?)
             .with_context(|| format!("{} kann nicht geschrieben werden", path.display()))
     }
+}
+
+/// Wandelt aufgenommene Bytes (f32le) in Samples um.
+pub fn decode(bytes: &[u8]) -> Vec<f32> {
+    let (samples, _) = bytes.as_chunks();
+    samples.iter().map(|b| f32::from_le_bytes(*b)).collect()
 }
 
 /// Lokale Zeit, tauglich für Dateinamen: `2026-12-19 14-30-05`.
@@ -161,7 +202,10 @@ pub fn record(
     let finished = Arc::new(AtomicBool::new(false));
     spawn_smtc_poller(smtc_poll, sr, &frames, &timeline, &finished);
 
-    let captured = capture(&stream, &mut file, &frames, stop);
+    let captured = stream.capture(&frames, stop, |bytes| {
+        file.write_all(bytes)
+            .context("Aufnahme kann nicht geschrieben werden")
+    });
     finished.store(true, Ordering::Relaxed);
     file.flush()
         .context("Aufnahme kann nicht gespeichert werden")?;
@@ -181,37 +225,7 @@ pub fn record(
     Ok(meta)
 }
 
-fn capture(
-    stream: &LoopbackStream,
-    file: &mut impl Write,
-    frames: &AtomicU64,
-    stop: &AtomicBool,
-) -> Result<()> {
-    let bytes_per_frame = CHANNELS as usize * size_of::<f32>();
-    let start = Instant::now();
-    let mut last_packet = start;
-    let mut written = 0u64;
-    let mut buffer = VecDeque::new();
-    while !stop.load(Ordering::Relaxed) {
-        if stream.read_available(&mut buffer)? > 0 {
-            last_packet = Instant::now();
-        } else if last_packet.elapsed() >= IDLE_AFTER {
-            // Nur bei echtem Ausbleiben auffüllen. Eine leicht abweichende
-            // Geräteuhr darf keine Nullen mitten in die Musik setzen.
-            let missing = padding_frames(start.elapsed(), written, stream.sample_rate);
-            buffer.resize(missing as usize * bytes_per_frame, 0);
-        }
-        written += (buffer.len() / bytes_per_frame) as u64;
-        file.write_all(buffer.make_contiguous())
-            .context("Aufnahme kann nicht geschrieben werden")?;
-        buffer.clear();
-        frames.store(written, Ordering::Relaxed);
-        thread::sleep(POLL_INTERVAL);
-    }
-    Ok(())
-}
-
-fn spawn_smtc_poller(
+pub(crate) fn spawn_smtc_poller(
     interval: Duration,
     sr: u32,
     frames: &Arc<AtomicU64>,

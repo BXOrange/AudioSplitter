@@ -2,6 +2,7 @@
 
 use std::{
     io::{self, ErrorKind, Read},
+    os::windows::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
     thread,
@@ -44,9 +45,18 @@ pub fn plan_segments(
     segments
 }
 
+/// Verhindert, dass aus der GUI heraus ein Konsolenfenster aufblitzt.
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn ffmpeg_command(ffmpeg: &str) -> Command {
+    let mut command = Command::new(ffmpeg);
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
 /// Prüft, ob ffmpeg startet, damit ein Fehler nicht erst nach der Aufnahme auffällt.
 pub fn check_ffmpeg(ffmpeg: &str) -> Result<()> {
-    let status = Command::new(ffmpeg)
+    let status = ffmpeg_command(ffmpeg)
         .arg("-version")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -95,7 +105,7 @@ fn run_ffmpeg(
     channels: u16,
     output: &Path,
 ) -> Result<()> {
-    let mut child = Command::new(ffmpeg)
+    let mut child = ffmpeg_command(ffmpeg)
         .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "f32le"])
         .args(["-ar", &sr.to_string(), "-ac", &channels.to_string()])
         .args(["-i", "pipe:0", "-codec:a", "libmp3lame"])

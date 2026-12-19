@@ -20,9 +20,23 @@ In einem neuen Terminal:
 cargo build --release
 ```
 
-Das Programm liegt danach unter `target\release\audio-splitter.exe`.
+Danach liegen unter `target\release` zwei Programme: `audio-splitter-gui.exe` mit Fenster und `audio-splitter.exe` für die Kommandozeile.
 
-## Aufruf
+## Fenster
+
+`audio-splitter-gui.exe` starten und **Scharf schalten**. Das Programm wartet dann auf Ton, nimmt ihn auf und speichert jedes Stück, sobald es zu Ende ist. Danach wartet es auf das nächste. Beim Warten wird nichts auf die Platte geschrieben.
+
+| Farbe | Zustand |
+|---|---|
+| Grau | Aus |
+| Gelb | Scharf, wartet auf Ton |
+| Rot | Nimmt auf |
+
+Die Farbe zeigt auch das Symbol in der Taskleiste. Der Pegelbalken hat einen Strich bei der Stille-Schwelle: In Pausen muss der Pegel links davon liegen, bei Musik rechts.
+
+Einstellungen gelten sofort und werden in `config.toml` gespeichert. Verwendet wird die Datei im aktuellen Ordner, sonst die neben dem Programm. Beim Unscharfschalten oder Schließen wird ein laufendes Stück noch gespeichert.
+
+## Kommandozeile
 
 ```powershell
 # Aufnehmen, Strg+C beendet und startet die Verarbeitung
@@ -36,7 +50,7 @@ audio-splitter record --keep-raw
 audio-splitter process ".\aufnahmen\aufnahme 2026-01-31 20-15-00.f32" --config andere.toml
 ```
 
-Während der Aufnahme alle anderen Tonquellen stummschalten, auch Systemklänge. Die Rohaufnahme braucht etwa 1,4 GB pro Stunde und wird nach erfolgreicher Verarbeitung gelöscht.
+Während der Aufnahme alle anderen Tonquellen stummschalten, auch Systemklänge. Die Rohaufnahme braucht etwa 1,4 GB pro Stunde (im Fenster nur das laufende Stück) und wird nach erfolgreicher Verarbeitung gelöscht.
 
 ## Titel
 
@@ -44,7 +58,7 @@ Die Titel kommen aus der Windows-Mediensteuerung. Zeigt das Lautstärke-Flyout b
 
 ## Einstellungen
 
-Alle Schwellen stehen kommentiert in `config.toml`. Die Datei wird aus dem aktuellen Ordner gelesen oder per `--config` angegeben.
+Alle Schwellen stehen kommentiert in `config.toml`. Auf der Kommandozeile wird die Datei aus dem aktuellen Ordner gelesen oder per `--config` angegeben.
 
 - Stücke werden mittendrin getrennt: `min_gap_s` erhöhen.
 - Pausen mit Rauschen werden nicht erkannt: `threshold_db` erhöhen, z. B. auf `-40.0`.

@@ -7,6 +7,20 @@ pub struct Gap {
     pub end_s: f64,
 }
 
+/// Mittleres Quadrat der Samples, also RMS ohne Wurzel.
+pub fn mean_square(samples: &[f32]) -> f64 {
+    let sum: f64 = samples.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+    sum / samples.len().max(1) as f64
+}
+
+pub fn db_to_power(db: f64) -> f64 {
+    10f64.powf(db / 10.0)
+}
+
+pub fn power_to_db(power: f64) -> f64 {
+    10.0 * power.log10()
+}
+
 /// Findet Lücken in fortlaufend übergebenen Samples (interleaved).
 pub struct GapFinder {
     samples_per_block: usize,
@@ -28,7 +42,7 @@ impl GapFinder {
         Self {
             samples_per_block: frames * channels as usize,
             samples_per_second: sr as f64 * channels as f64,
-            threshold_power: 10f64.powf(threshold_db / 10.0),
+            threshold_power: db_to_power(threshold_db),
             min_gap_s,
             sum: 0.0,
             in_block: 0,

@@ -29,9 +29,9 @@ struct Cli {
 enum Command {
     /// Aufnehmen bis Strg+C, danach schneiden und taggen
     Record {
-        /// Zielordner
-        #[arg(long, default_value = "aufnahmen")]
-        out: PathBuf,
+        /// Zielordner [Standard: out_dir aus der Konfiguration]
+        #[arg(long)]
+        out: Option<PathBuf>,
         /// Rohaufnahme nach der Verarbeitung behalten
         #[arg(long)]
         keep_raw: bool,
@@ -83,6 +83,7 @@ fn main() -> Result<()> {
             options,
         } => {
             let (config, titles) = options.load()?;
+            let out = out.unwrap_or_else(|| PathBuf::from(&config.out_dir));
             record(&out, keep_raw, &config, &titles)
         }
         Command::Process { raw, out, options } => {

@@ -106,6 +106,11 @@ winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passi
 ### Phase 6: Abnahme
 Siehe Verifikation. Danach `cargo build --release` und eine kurze README mit Installation und Aufruf.
 
+### Phase 7: GUI (nachträglich ergänzt)
+- `audio-splitter-gui.exe` mit egui, die CLI bleibt unverändert.
+- Scharf schalten: auf Ton warten, aufnehmen, nach jeder Lücke sofort speichern, weiter warten (`live.rs`, `engine.rs`).
+- Anzeige von Zustand, Pegel, Titel und gespeicherten Stücken; Einstellungen gelten sofort und landen in `config.toml`.
+
 ## Verifikation
 
 1. **Automatisch:** `cargo test` und clippy ohne Fehler. `tests/pipeline.rs` baut 3 × 20 s Ton mit 3 s Stille und erwartet drei getaggte MP3s von je ca. 20–21 s.
