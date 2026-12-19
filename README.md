@@ -48,6 +48,21 @@ audio-splitter --headless --out D:\Musik
 
 Strg+C speichert ein laufendes Stück noch. Wird stattdessen das Konsolenfenster geschlossen, bleibt davon nur die Rohdatei übrig.
 
+## Nur bestimmte Anwendungen
+
+Im Menü **Anwendungen** legst du per Checkbox fest, welche Programme aufgenommen werden. Ohne Auswahl ist es alles. Die Auswahl wird gespeichert und darf sich auch während der Aufnahme ändern. Ein gewähltes Programm muss noch nicht laufen.
+
+```powershell
+audio-splitter --headless --app spotify --app vlc
+```
+
+- Das Menü zeigt Programme, die seit ihrem Start Ton ausgegeben haben.
+- Mehrere gewählte Programme landen zusammen in einer Aufnahme.
+- Beim Browser gilt die Auswahl für alle Tabs.
+- Ton von Programmen, die das gewählte selbst gestartet hat, gehört dazu, etwa Spiele bei Steam.
+- Ein neu gestartetes Programm wird nach höchstens einer halben Sekunde erkannt.
+- Nötig ist Windows 10 Version 2004 oder neuer.
+
 ## Weitere Angaben
 
 ```powershell
@@ -60,7 +75,7 @@ audio-splitter process ".\aufnahmen\aufnahme 2026-01-31 20-15-00.f32"
 
 `--manual-titles` und `--config` gehen mit und ohne Fenster.
 
-Während der Aufnahme alle anderen Tonquellen stummschalten, auch Systemklänge. Das laufende Stück liegt als Rohaufnahme im Zielordner (etwa 1,4 GB pro Stunde) und wird nach dem Speichern als MP3 gelöscht.
+Wird alles aufgenommen, vorher andere Tonquellen stummschalten, auch Systemklänge. Das laufende Stück liegt als Rohaufnahme im Zielordner (etwa 1,4 GB pro Stunde) und wird nach dem Speichern als MP3 gelöscht.
 
 ## Titel
 

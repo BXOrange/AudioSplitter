@@ -1,41 +1,103 @@
 //! Titel aus der Windows-Mediensteuerung (SMTC) und ihre Zuordnung zu Segmenten.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use windows::{
     Media::Control::{
+        GlobalSystemMediaTransportControlsSession as Session,
         GlobalSystemMediaTransportControlsSessionManager as SessionManager,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
     },
     core::HSTRING,
 };
 
-use crate::{splitter::Segment, tagger::TrackInfo};
+use crate::{
+    apps::{self, Process},
+    splitter::Segment,
+    tagger::TrackInfo,
+};
 
 pub trait MetadataSource {
     /// Titel der laufenden Wiedergabe. Fehler und fehlende Sessions ergeben `None`.
     fn current(&self) -> Option<TrackInfo>;
 }
 
+type Selection = Box<dyn Fn() -> BTreeSet<String> + Send>;
+
 pub struct SmtcSource {
     manager: SessionManager,
+    /// Anwendungen, die aufgenommen werden. Leer heißt: alle.
+    selected: Selection,
 }
 
 impl SmtcSource {
     /// Der aufrufende Thread muss COM initialisiert haben.
-    pub fn new() -> windows::core::Result<Self> {
+    pub fn new(selected: Selection) -> windows::core::Result<Self> {
         let manager = SessionManager::RequestAsync()?.join()?;
-        Ok(Self { manager })
+        Ok(Self { manager, selected })
+    }
+
+    /// Laufende Wiedergabe, die zu den gewählten Anwendungen passt.
+    fn session(&self) -> Option<Session> {
+        let selected = (self.selected)();
+        if selected.is_empty() {
+            return self.manager.GetCurrentSession().ok().filter(is_playing);
+        }
+        let running = apps::processes().ok()?;
+        let mut unknown = None;
+        for session in self.manager.GetSessions().ok()? {
+            if !is_playing(&session) {
+                continue;
+            }
+            let Ok(id) = session.SourceAppUserModelId() else {
+                continue;
+            };
+            match owner(&id.to_string_lossy(), &selected, &running) {
+                Owner::Selected => return Some(session),
+                Owner::Unknown => unknown = unknown.or(Some(session)),
+                Owner::Other => {}
+            }
+        }
+        unknown
+    }
+}
+
+/// Eine pausierte App meldet ihren Titel weiter, er gehört aber nicht zur Aufnahme.
+fn is_playing(session: &Session) -> bool {
+    let status = session
+        .GetPlaybackInfo()
+        .and_then(|info| info.PlaybackStatus());
+    status == Ok(PlaybackStatus::Playing)
+}
+
+#[derive(Debug, PartialEq)]
+enum Owner {
+    Selected,
+    /// Gehört zu einer laufenden, nicht gewählten Anwendung.
+    Other,
+    /// Die Kennung verrät das Programm nicht, etwa bei Firefox.
+    Unknown,
+}
+
+/// Ordnet die Kennung einer Wiedergabe einem Programm zu. Üblich sind
+/// `Spotify.exe`, `Chrome`, `Paket_abc!Spotify` oder ein Pfad zur Programmdatei.
+fn owner(id: &str, selected: &BTreeSet<String>, running: &[Process]) -> Owner {
+    let name = id.rsplit(['!', '\\']).next().unwrap_or(id);
+    let short = name.split('.').next().unwrap_or(name);
+    let names = [apps::normalize(name), apps::normalize(short)];
+    if names.iter().any(|name| selected.contains(name)) {
+        Owner::Selected
+    } else if running.iter().any(|process| names.contains(&process.name)) {
+        Owner::Other
+    } else {
+        Owner::Unknown
     }
 }
 
 impl MetadataSource for SmtcSource {
     fn current(&self) -> Option<TrackInfo> {
-        let session = self.manager.GetCurrentSession().ok()?;
-        // Eine pausierte App meldet ihren Titel weiter, er gehört aber nicht zur Aufnahme.
-        let status = session.GetPlaybackInfo().ok()?.PlaybackStatus().ok()?;
-        if status != PlaybackStatus::Playing {
-            return None;
-        }
+        let session = self.session()?;
         let properties = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
         let text = |value: windows::core::Result<HSTRING>| {
             let value = value.ok()?.to_string_lossy().trim().to_owned();
@@ -173,6 +235,27 @@ mod tests {
 
     fn titles(expected: [Option<&str>; 3]) -> Vec<Option<String>> {
         expected.map(|title| title.map(String::from)).to_vec()
+    }
+
+    #[test]
+    fn playback_is_matched_to_the_program() {
+        let selected = ["spotify.exe".to_owned(), "msedge.exe".to_owned()].into();
+        let running = ["spotify.exe", "msedge.exe", "chrome.exe"].map(|name| Process {
+            pid: 1,
+            parent: 0,
+            name: name.into(),
+        });
+        let owner = |id| owner(id, &selected, &running);
+        assert_eq!(owner("Spotify.exe"), Owner::Selected);
+        assert_eq!(
+            owner("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"),
+            Owner::Selected
+        );
+        assert_eq!(owner(r"C:\Programme\Spotify\Spotify.exe"), Owner::Selected);
+        assert_eq!(owner("MSEdge"), Owner::Selected);
+        assert_eq!(owner("Chrome"), Owner::Other);
+        assert_eq!(owner("Chrome._crx_abc"), Owner::Other);
+        assert_eq!(owner("308046B0AF4A39CB"), Owner::Unknown);
     }
 
     #[test]

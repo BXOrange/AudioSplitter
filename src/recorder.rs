@@ -1,14 +1,14 @@
 //! WASAPI-Loopback: nimmt auf, was das Standard-Ausgabegerät abspielt.
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeSet, VecDeque},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use anyhow::{Context, Result};
@@ -19,12 +19,10 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use crate::metadata::{MetadataSource, SmtcSource, Timeline};
 
 pub const CHANNELS: u16 = 2;
+/// Streams einzelner Anwendungen haben kein Geräteformat, Windows rechnet um.
+pub const APP_SAMPLE_RATE: u32 = 48_000;
 /// Puffer von 1 s, damit kurze Verzögerungen beim Schreiben nichts verlieren.
 const BUFFER_HNS: i64 = 10_000_000;
-const POLL_INTERVAL: Duration = Duration::from_millis(10);
-/// So lange ohne Pakete gilt die Wiedergabe als angehalten.
-const IDLE_AFTER: Duration = Duration::from_millis(200);
-const PADDING_MARGIN: Duration = Duration::from_millis(100);
 
 /// Laufender Loopback-Stream, f32 Stereo in der Samplerate des Geräts.
 /// Darf nur in dem Thread benutzt werden, der ihn geöffnet hat.
@@ -41,9 +39,13 @@ impl LoopbackStream {
             .context("COM kann nicht initialisiert werden")?;
         // Render-Gerät plus Capture-Stream ergibt Loopback. Der Stream folgt
         // einem Wechsel des Standardgeräts.
-        let mut client = AudioClient::new_default_device_client(Direction::Render)
+        let client = AudioClient::new_default_device_client(Direction::Render)
             .context("Kein Standard-Ausgabegerät gefunden")?;
         let sample_rate = client.get_mixformat()?.get_samplespersec();
+        Self::start(client, sample_rate)
+    }
+
+    fn start(mut client: AudioClient, sample_rate: u32) -> Result<Self> {
         let format = WaveFormat::new(
             32,
             32,
@@ -68,6 +70,15 @@ impl LoopbackStream {
         })
     }
 
+    /// Hört nur den Prozess `pid` und seine Kindprozesse mit.
+    pub fn open_app(pid: u32) -> Result<Self> {
+        wasapi::initialize_mta()
+            .ok()
+            .context("COM kann nicht initialisiert werden")?;
+        let client = AudioClient::new_application_loopback_client(pid, true)?;
+        Self::start(client, APP_SAMPLE_RATE)
+    }
+
     /// Hängt alle bereitstehenden Pakete an `out` an und liefert deren Anzahl.
     pub fn read_available(&self, out: &mut VecDeque<u8>) -> Result<usize> {
         let mut packets = 0;
@@ -76,41 +87,6 @@ impl LoopbackStream {
             packets += 1;
         }
         Ok(packets)
-    }
-}
-
-impl LoopbackStream {
-    /// Reicht die laufende Aufnahme an `sink` weiter, bis `stop` gesetzt wird.
-    /// Bleiben Pakete aus, werden Nullen eingefügt. `frames` zählt mit.
-    pub fn capture(
-        &self,
-        frames: &AtomicU64,
-        stop: &AtomicBool,
-        mut sink: impl FnMut(&[u8]) -> Result<()>,
-    ) -> Result<()> {
-        let bytes_per_frame = CHANNELS as usize * size_of::<f32>();
-        let start = Instant::now();
-        let mut last_packet = start;
-        let mut written = 0u64;
-        let mut buffer = VecDeque::new();
-        while !stop.load(Ordering::Relaxed) {
-            if self.read_available(&mut buffer)? > 0 {
-                last_packet = Instant::now();
-            } else if last_packet.elapsed() >= IDLE_AFTER {
-                // Nur bei echtem Ausbleiben auffüllen. Eine leicht abweichende
-                // Geräteuhr darf keine Nullen mitten in die Musik setzen.
-                let missing = padding_frames(start.elapsed(), written, self.sample_rate);
-                buffer.resize(missing as usize * bytes_per_frame, 0);
-            }
-            if !buffer.is_empty() {
-                written += (buffer.len() / bytes_per_frame) as u64;
-                sink(buffer.make_contiguous())?;
-                buffer.clear();
-                frames.store(written, Ordering::Relaxed);
-            }
-            thread::sleep(POLL_INTERVAL);
-        }
-        Ok(())
     }
 }
 
@@ -167,25 +143,19 @@ pub fn local_timestamp() -> String {
     )
 }
 
-/// Anzahl Null-Frames, die bei ausbleibenden Paketen bis kurz vor die aktuelle
-/// Zeit fehlen. Der Abstand lässt Raum für Pakete, die gleich noch eintreffen.
-fn padding_frames(elapsed: Duration, written: u64, sr: u32) -> u64 {
-    let target = elapsed.saturating_sub(PADDING_MARGIN).as_secs_f64() * f64::from(sr);
-    (target as u64).saturating_sub(written)
-}
-
 pub(crate) fn spawn_smtc_poller(
     interval: Duration,
     sr: u32,
     frames: &Arc<AtomicU64>,
     timeline: &Arc<Mutex<Timeline>>,
     finished: &Arc<AtomicBool>,
+    selected: impl Fn() -> BTreeSet<String> + Send + 'static,
 ) {
     let (frames, timeline, finished) = (frames.clone(), timeline.clone(), finished.clone());
     thread::spawn(move || {
         // Ein Fehler hier zeigt sich gleich darauf beim Öffnen der Quelle.
         let _ = wasapi::initialize_mta();
-        let source = match SmtcSource::new() {
+        let source = match SmtcSource::new(Box::new(selected)) {
             Ok(source) => source,
             Err(err) => {
                 eprintln!("Titelabfrage nicht verfügbar: {err}");
@@ -208,14 +178,6 @@ pub(crate) fn spawn_smtc_poller(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn padding_fills_up_to_shortly_before_now() {
-        let ms = Duration::from_millis;
-        assert_eq!(padding_frames(ms(5_000), 48_000, 48_000), 187_200);
-        assert_eq!(padding_frames(ms(50), 0, 48_000), 0);
-        assert_eq!(padding_frames(ms(1_000), 48_000, 48_000), 0);
-    }
 
     #[test]
     fn meta_survives_a_round_trip() {

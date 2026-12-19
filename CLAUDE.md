@@ -20,5 +20,7 @@ Das Tool nimmt nur auf, was auf dem eigenen Rechner ausgegeben wird, und ist fü
 - Das Programm ist eine Konsolenanwendung. `app.manifest` verhindert das Konsolenfenster beim Doppelklick, `build.rs` bettet es ein.
 - `config.toml` wird von der GUI komplett neu geschrieben. Neue Einträge samt Kommentar deshalb auch in `Config::to_toml` ergänzen.
 - `windows` bleibt auf der Version, die `wasapi` verwendet (derzeit 0.62), sonst wird die Crate doppelt gebaut.
-- Loopback liefert keine Pakete, wenn keine App einen Audiostream offen hat (gemessen). Der Recorder füllt solche Pausen mit Nullen.
+- Loopback des ganzen Geräts liefert keine Pakete, wenn keine App einen Audiostream offen hat (gemessen). `mixer` füllt solche Pausen mit Nullen.
+- Loopback einer Anwendung liefert immer Pakete, auch bei Stille und nach deren Ende (gemessen). `capture` gleicht deshalb regelmäßig mit den laufenden Prozessen ab. Pro Anwendung gibt es einen Stream, `mixer` summiert sie.
+- Ein Stream umfasst auch Kindprozesse. `apps::roots` verhindert, dass Ton doppelt aufgenommen wird.
 - Tests, die kodieren, brauchen ffmpeg im PATH.

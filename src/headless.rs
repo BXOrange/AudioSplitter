@@ -1,6 +1,7 @@
 //! Betrieb ohne Fenster: sofort scharf, Meldungen auf der Konsole.
 
 use std::{
+    collections::BTreeSet,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -10,7 +11,10 @@ use std::{
 };
 
 use anyhow::{Result, bail};
-use audio_splitter::engine::{Engine, HistoryEntry, Outcome, Phase, Status, clock};
+use audio_splitter::{
+    apps::display_name,
+    engine::{Engine, HistoryEntry, Outcome, Phase, Status, clock},
+};
 use windows::Win32::System::Console::AllocConsole;
 
 const REFRESH: Duration = Duration::from_millis(100);
@@ -33,6 +37,10 @@ pub fn run(mut engine: Engine) -> Result<()> {
     })?;
 
     println!("Zielordner: {}", engine.out_dir().display());
+    let apps = engine.config().apps;
+    if !apps.is_empty() {
+        println!("Nur diese Anwendungen: {}", names(&apps));
+    }
     println!("Strg+C beendet. Ein laufendes Stück wird noch gespeichert.");
     engine.arm();
     let mut shown = Status::default();
@@ -64,6 +72,12 @@ fn report(shown: &mut Status, status: Status) {
     for entry in &status.history[status.history.len().saturating_sub(new)..] {
         println!("{}", describe(entry));
     }
+    if status.active_apps != shown.active_apps && status.phase != Phase::Off {
+        match names(&status.active_apps) {
+            none if none.is_empty() => println!("Keine der gewählten Anwendungen läuft."),
+            names => println!("Hört mit: {names}"),
+        }
+    }
     if status.phase != shown.phase {
         match status.phase {
             Phase::Off => {}
@@ -72,6 +86,11 @@ fn report(shown: &mut Status, status: Status) {
         }
     }
     *shown = status;
+}
+
+fn names(apps: &BTreeSet<String>) -> String {
+    let names: Vec<_> = apps.iter().map(|app| display_name(app)).collect();
+    names.join(", ")
 }
 
 fn describe(entry: &HistoryEntry) -> String {

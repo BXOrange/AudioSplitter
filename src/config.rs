@@ -1,15 +1,22 @@
 //! Einstellungen aus `config.toml`. Fehlende Einträge erhalten Standardwerte.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use toml::Value;
 
+use crate::apps;
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub out_dir: String,
+    /// Programmnamen wie `spotify.exe`. Leer heißt: alles aufnehmen.
+    pub apps: BTreeSet<String>,
     pub threshold_db: f64,
     pub min_gap_s: f64,
     pub block_ms: u32,
@@ -24,6 +31,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             out_dir: "aufnahmen".into(),
+            apps: BTreeSet::new(),
             threshold_db: -45.0,
             min_gap_s: 2.0,
             block_ms: 50,
@@ -76,6 +84,8 @@ impl Config {
             "\
 # Zielordner, relativ zum Ordner dieser Datei
 out_dir = {}
+# Nur diese Anwendungen aufnehmen, z. B. [\"spotify.exe\"]. Leer = alle
+apps = {}
 # Pegel unterhalb dieser Schwelle gilt als Stille (dBFS, RMS pro Block)
 threshold_db = {}
 # Mindestdauer einer Lücke, an der geschnitten wird (Sekunden)
@@ -94,6 +104,7 @@ smtc_poll_ms = {}
 ffmpeg_path = {}
 ",
             text(&self.out_dir),
+            Value::Array(self.apps.iter().map(|app| text(app)).collect()),
             number(self.threshold_db),
             number(self.min_gap_s),
             self.block_ms,
@@ -106,7 +117,8 @@ ffmpeg_path = {}
     }
 
     fn parse(text: &str) -> Result<Self> {
-        let config: Self = toml::from_str(text)?;
+        let mut config: Self = toml::from_str(text)?;
+        config.apps = apps::normalize_all(&config.apps);
         ensure!(config.threshold_db < 0.0, "threshold_db muss negativ sein");
         ensure!(config.min_gap_s > 0.0, "min_gap_s muss größer als 0 sein");
         ensure!(config.block_ms > 0, "block_ms muss größer als 0 sein");
@@ -147,12 +159,20 @@ mod tests {
 
         let config = Config {
             out_dir: r#"D:\Müller's "Musik""#.into(),
+            apps: ["spotify.exe".into(), "vlc.exe".into()].into(),
             keep_silence_s: 0.1 + 0.2,
             ..Config::default()
         };
         let reloaded = Config::parse(&config.to_toml()).unwrap();
         assert_eq!(reloaded.out_dir, config.out_dir);
+        assert_eq!(reloaded.apps, config.apps);
         assert_eq!(reloaded.keep_silence_s, 0.3);
+    }
+
+    #[test]
+    fn app_names_may_be_written_loosely() {
+        let config = Config::parse(r#"apps = ["Spotify", "VLC.exe", ""]"#).unwrap();
+        assert_eq!(config.apps, ["spotify.exe".into(), "vlc.exe".into()].into());
     }
 
     #[test]

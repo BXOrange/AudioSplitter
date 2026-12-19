@@ -115,6 +115,11 @@ Siehe Verifikation. Danach `cargo build --release` und eine kurze README mit Ins
 - `audio-splitter.exe` öffnet das Fenster, mit `--headless` läuft es ohne, sofort scharf bis Strg+C. Beide nutzen `engine`.
 - Der Befehl `record` mit dem Schnitt nach der Aufnahme entfällt. `process` bleibt, um Rohdateien nach einem Fehler zu retten.
 
+### Phase 9: App-Auswahl (nachträglich ergänzt)
+- Menü mit Checkboxen im Fenster, `--app` ohne Fenster. Die Auswahl steht als `apps` in `config.toml`, leer heißt alles.
+- Ein Stream pro Anwendung (`capture.rs`), zeitgleich gemischt (`mixer.rs`). Anwendungen dürfen während der Aufnahme starten und enden.
+- Titel laufender, nicht gewählter Anwendungen werden ignoriert, soweit Windows das Programm erkennen lässt.
+
 ## Verifikation
 
 1. **Automatisch:** `cargo test` und clippy ohne Fehler. `tests/pipeline.rs` baut 3 × 20 s Ton mit 3 s Stille und erwartet drei getaggte MP3s von je ca. 20–21 s.

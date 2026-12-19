@@ -2,6 +2,7 @@
 //! jedes Stück, sobald es zu Ende ist.
 
 use std::{
+    collections::BTreeSet,
     fs::File,
     io::{BufWriter, Write},
     path::{Path, PathBuf},
@@ -17,13 +18,12 @@ use std::{
 use anyhow::{Context, Result};
 
 use crate::{
+    capture::Capture,
     config::Config,
     live::{LiveSplitter, Track, TrackSink},
     metadata::{Timeline, TitleAssigner},
     pipeline::{export, fallback_track},
-    recorder::{
-        CHANNELS, LoopbackStream, RecordingMeta, decode, local_timestamp, spawn_smtc_poller,
-    },
+    recorder::{CHANNELS, RecordingMeta, local_timestamp, spawn_smtc_poller},
     splitter::{Segment, check_ffmpeg},
     tagger::{TrackInfo, unique_path},
 };
@@ -62,6 +62,8 @@ pub struct Status {
     /// Dauer des laufenden Stücks.
     pub track_s: f64,
     pub title: Option<TrackInfo>,
+    /// Gewählte Anwendungen, die gerade laufen.
+    pub active_apps: BTreeSet<String>,
     /// Stücke, die gerade kodiert werden.
     pub encoding: usize,
     /// Neueste zuletzt.
@@ -129,6 +131,10 @@ impl Engine {
         lock(&self.shared.status).clone()
     }
 
+    pub fn config(&self) -> Config {
+        self.shared.config()
+    }
+
     pub fn out_dir(&self) -> PathBuf {
         self.shared.out_dir(&self.shared.config())
     }
@@ -166,6 +172,7 @@ impl Engine {
             status.phase = Phase::Off;
             status.level_db = None;
             status.title = None;
+            status.active_apps.clear();
         }));
     }
 
@@ -216,27 +223,33 @@ fn run(shared: &Arc<Shared>, stop: &AtomicBool) -> Result<()> {
     Ok(())
 }
 
-/// Hört mit, bis `stop` gesetzt wird oder das Gerät ausfällt.
+/// Hört mit, bis `stop` gesetzt wird, das Gerät ausfällt oder neu geöffnet werden muss.
 fn listen(shared: &Arc<Shared>, stop: &AtomicBool, writer: &mut TrackWriter) -> Result<()> {
-    let stream = LoopbackStream::open()?;
-    let sr = stream.sample_rate;
+    let capture = Capture::open(&shared.config().apps)?;
+    let sr = capture.sample_rate;
     lock(&shared.status).error = None;
 
     let frames = Arc::new(AtomicU64::new(0));
     let finished = Arc::new(AtomicBool::new(false));
     let timeline = Arc::default();
     let poll = Duration::from_millis(shared.config().smtc_poll_ms);
-    spawn_smtc_poller(poll, sr, &frames, &timeline, &finished);
+    let poller_shared = shared.clone();
+    spawn_smtc_poller(poll, sr, &frames, &timeline, &finished, move || {
+        poller_shared.config().apps
+    });
     writer.sample_rate = sr;
     writer.timeline = timeline.clone();
 
     let mut splitter = LiveSplitter::new(CHANNELS, sr);
-    let captured = stream.capture(&frames, stop, |bytes| {
-        splitter.push(&decode(bytes), &shared.config(), writer)?;
+    let selected = || shared.config().apps;
+    let captured = capture.run(selected, &frames, stop, |update| {
+        splitter.push(update.samples, &shared.config(), writer)?;
         let title = lock(&timeline).latest().cloned();
         let mut status = lock(&shared.status);
         status.level_db = Some(splitter.level_db());
         status.title = title;
+        status.error = update.error.map(String::from);
+        status.active_apps.clone_from(update.active);
         status.track_s = splitter.track_s().unwrap_or(0.0);
         status.phase = match splitter.track_s() {
             Some(_) => Phase::Recording,

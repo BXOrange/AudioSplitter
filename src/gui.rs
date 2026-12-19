@@ -1,16 +1,27 @@
 //! Fenster zum Scharfschalten, Beobachten und Einstellen.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeSet,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Result, anyhow};
 use audio_splitter::{
+    apps::{self, Overview, display_name},
     config::Config,
     engine::{Engine, Outcome, Phase, Status, clock},
     tagger::TrackInfo,
 };
 use eframe::egui::{
     self, Align, Button, CentralPanel, CollapsingHeader, Color32, Grid, IconData, Layout, RichText,
-    ScrollArea, Sense, Slider, Stroke, Ui, ViewportBuilder, ViewportCommand, pos2, vec2,
+    ScrollArea, Sense, Slider, Stroke, Ui, ViewportBuilder, ViewportCommand,
+    containers::{
+        PopupCloseBehavior,
+        menu::{MenuButton, MenuConfig},
+    },
+    pos2, vec2,
 };
 use windows::Win32::System::Console::FreeConsole;
 
@@ -25,6 +36,8 @@ const RED: Color32 = Color32::from_rgb(220, 50, 50);
 const GREEN: Color32 = Color32::from_rgb(50, 160, 90);
 /// Unteres Ende der Pegelanzeige in dBFS.
 const METER_MIN_DB: f64 = -80.0;
+/// Abstand, in dem das offene Anwendungsmenü aktualisiert wird.
+const MENU_REFRESH: Duration = Duration::from_secs(2);
 
 /// Löst das Programm vom Terminal, damit ein Strg+C dort nicht das Fenster
 /// mitten in der Aufnahme beendet. Vor Windows 11 24H2 schließt das auch die
@@ -68,6 +81,9 @@ struct App {
     save_error: Option<String>,
     shown_phase: Phase,
     status: Status,
+    overview: Overview,
+    overview_error: Option<String>,
+    overview_at: Option<Instant>,
 }
 
 impl App {
@@ -80,6 +96,9 @@ impl App {
             save_error: None,
             shown_phase: Phase::Off,
             status: Status::default(),
+            overview: Overview::default(),
+            overview_error: None,
+            overview_at: None,
         }
     }
 
@@ -113,6 +132,9 @@ impl App {
                 Some(artist) => format!("{artist} - {}", track.title),
                 None => track.title.clone(),
             },
+            (None, _) if !self.config.apps.is_empty() && self.status.active_apps.is_empty() => {
+                "Keine der gewählten Anwendungen läuft.".to_owned()
+            }
             (None, _) => "Kein Titel von Windows gemeldet".to_owned(),
         };
         ui.add(egui::Label::new(detail).truncate());
@@ -176,6 +198,63 @@ impl App {
         response.on_hover_text(format!(
             "Pegel: {level}\nStrich: Schwelle, darunter gilt der Ton als Stille"
         ));
+    }
+
+    /// Menü mit Checkboxen. Ohne Auswahl wird alles aufgenommen.
+    fn apps_menu(&mut self, ui: &mut Ui) {
+        let text = format!("Anwendungen: {} ...", summary(&self.config.apps));
+        let menu = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+        MenuButton::new(text).config(menu).ui(ui, |ui| {
+            ui.set_min_width(260.0);
+            self.refresh_overview();
+            ui.ctx().request_repaint_after(MENU_REFRESH);
+
+            let selected = &mut self.config.apps;
+            let mut all = selected.is_empty();
+            if ui.checkbox(&mut all, "Alle Anwendungen").clicked() {
+                selected.clear();
+            }
+            ui.separator();
+            let listed: BTreeSet<String> =
+                self.overview.with_audio.union(selected).cloned().collect();
+            ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                for app in &listed {
+                    let mut checked = selected.contains(app);
+                    let mut label = display_name(app).to_owned();
+                    if !self.overview.running.contains(app) {
+                        label += " (läuft nicht)";
+                    }
+                    if ui.checkbox(&mut checked, label).changed() {
+                        if checked {
+                            selected.insert(app.clone());
+                        } else {
+                            selected.remove(app);
+                        }
+                    }
+                }
+            });
+            if let Some(error) = &self.overview_error {
+                ui.colored_label(RED, error);
+            }
+            ui.weak("Eine Anwendung erscheint hier, sobald sie Ton ausgegeben hat.");
+        });
+    }
+
+    fn refresh_overview(&mut self) {
+        if self
+            .overview_at
+            .is_some_and(|at| at.elapsed() < MENU_REFRESH)
+        {
+            return;
+        }
+        self.overview_at = Some(Instant::now());
+        match apps::overview() {
+            Ok(overview) => {
+                self.overview = overview;
+                self.overview_error = None;
+            }
+            Err(err) => self.overview_error = Some(format!("{err:#}")),
+        }
     }
 
     fn folder_row(&mut self, ui: &mut Ui) {
@@ -253,6 +332,7 @@ impl App {
         if ui.button("Standardwerte").clicked() {
             *config = Config {
                 out_dir: config.out_dir.clone(),
+                apps: config.apps.clone(),
                 ffmpeg_path: config.ffmpeg_path.clone(),
                 ..Config::default()
             };
@@ -315,6 +395,8 @@ impl eframe::App for App {
         CentralPanel::default().show(ui, |ui| {
             self.status_card(ui);
             ui.add_space(8.0);
+            self.apps_menu(ui);
+            ui.add_space(4.0);
             self.folder_row(ui);
             ui.separator();
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -341,6 +423,18 @@ impl eframe::App for App {
         }
         // Ein laufendes Stück noch zu Ende speichern.
         self.engine.shutdown();
+    }
+}
+
+/// Kurzfassung der Auswahl für den Menüknopf.
+fn summary(selected: &BTreeSet<String>) -> String {
+    match selected.len() {
+        0 => "alle".into(),
+        1..=3 => {
+            let names: Vec<_> = selected.iter().map(|app| display_name(app)).collect();
+            names.join(", ")
+        }
+        n => format!("{n} ausgewählt"),
     }
 }
 

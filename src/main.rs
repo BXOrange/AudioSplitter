@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use audio_splitter::{
+    apps::normalize_all,
     config::Config,
     engine::Engine,
     pipeline::{parse_titles, process},
@@ -27,6 +28,9 @@ struct Cli {
     /// Zielordner [Standard: out_dir aus der Konfiguration]
     #[arg(long, value_name = "ORDNER", requires = "headless")]
     out: Option<PathBuf>,
+    /// Nur diese Anwendung aufnehmen, z. B. spotify. Mehrfach möglich [Standard: apps aus der Konfiguration]
+    #[arg(long = "app", value_name = "PROGRAMM", requires = "headless")]
+    apps: Vec<String>,
     #[command(flatten)]
     options: Options,
     #[command(subcommand)]
@@ -77,6 +81,9 @@ fn main() -> Result<()> {
             if let Some(out) = cli.out {
                 // Angaben auf der Kommandozeile gelten ab dem aktuellen Ordner.
                 config.out_dir = std::path::absolute(out)?.to_string_lossy().into_owned();
+            }
+            if !cli.apps.is_empty() {
+                config.apps = normalize_all(&cli.apps);
             }
             headless::run(Engine::new(config, &path, cli.options.titles()?))
         }

@@ -1,9 +1,12 @@
 //! Systemaudio aufnehmen, an Stille schneiden, als MP3 taggen.
 
+pub mod apps;
+pub mod capture;
 pub mod config;
 pub mod engine;
 pub mod live;
 pub mod metadata;
+pub mod mixer;
 pub mod pipeline;
 pub mod recorder;
 pub mod silence;
