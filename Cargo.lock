@@ -469,6 +469,7 @@ dependencies = [
  "embed-resource",
  "id3",
  "image",
+ "libc",
  "rfd",
  "serde",
  "serde_json",

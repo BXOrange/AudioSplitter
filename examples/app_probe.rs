@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use audio_splitter::{
-    apps,
+    apps, platform,
     recorder::{CHANNELS, LoopbackStream, decode},
 };
 
@@ -17,7 +17,7 @@ fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let name = apps::normalize(&args.next().context("Programmname fehlt")?);
     let seconds: u32 = args.next().context("Dauer fehlt")?.parse()?;
-    wasapi::initialize_mta().ok()?;
+    platform::init_thread()?;
     println!("Mit Ton: {:?}", apps::with_audio()?);
 
     let running = apps::processes()?;

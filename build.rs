@@ -1,4 +1,5 @@
-//! Bettet das Windows-Manifest und das Symbol in das Programm ein.
+//! Bettet das Windows-Manifest und das Symbol in das Programm ein. Unter
+//! macOS ist nichts zu tun, dort gehört das Symbol ins App-Bundle.
 
 use std::path::PathBuf;
 
@@ -12,6 +13,10 @@ const ICON_SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
 fn main() {
     println!("cargo:rerun-if-changed=app.manifest");
     println!("cargo:rerun-if-changed=src/icon.rs");
+    // Maßgeblich ist das Zielsystem, nicht der Rechner, auf dem gebaut wird.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
     let dir = std::env::var("CARGO_MANIFEST_DIR").expect("von cargo gesetzt");
     println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
     println!("cargo:rustc-link-arg-bins=/MANIFESTINPUT:{dir}\\app.manifest");

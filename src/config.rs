@@ -177,7 +177,8 @@ mod tests {
     #[test]
     fn app_names_may_be_written_loosely() {
         let config = Config::parse(r#"apps = ["Spotify", "VLC.exe", ""]"#).unwrap();
-        assert_eq!(config.apps, ["spotify.exe".into(), "vlc.exe".into()].into());
+        let expected = ["Spotify", "VLC.exe"].map(apps::normalize);
+        assert_eq!(config.apps, expected.into());
     }
 
     #[test]

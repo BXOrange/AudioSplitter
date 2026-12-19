@@ -12,6 +12,7 @@ use audio_splitter::{
     config::Config,
     engine::Engine,
     pipeline::{parse_titles, process},
+    platform,
     recorder::RecordingMeta,
     splitter::check_ffmpeg,
 };
@@ -77,7 +78,7 @@ fn main() -> Result<()> {
     match cli.command {
         Some(Command::Process { raw, out, options }) => process_raw(&raw, out, &options),
         None if cli.headless => {
-            headless::ensure_console();
+            platform::ensure_console();
             let (mut config, path) = Config::locate(cli.options.config.as_deref())?;
             if let Some(out) = cli.out {
                 // Angaben auf der Kommandozeile gelten ab dem aktuellen Ordner.
@@ -89,7 +90,7 @@ fn main() -> Result<()> {
             headless::run(Engine::new(config, &path, cli.options.titles()?))
         }
         None => {
-            gui::detach_console();
+            platform::detach_console();
             gui::show_error(gui::run(&cli.options));
             Ok(())
         }

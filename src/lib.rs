@@ -9,6 +9,7 @@ pub mod live;
 pub mod metadata;
 pub mod mixer;
 pub mod pipeline;
+pub mod platform;
 pub mod recorder;
 pub mod silence;
 pub mod splitter;

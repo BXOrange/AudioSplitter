@@ -13,6 +13,7 @@ use audio_splitter::{
     config::Config,
     cover::Cover,
     engine::{Engine, Outcome, Phase, Status, clock},
+    platform::open_folder,
     tagger::TrackInfo,
 };
 use eframe::egui::{
@@ -25,7 +26,6 @@ use eframe::egui::{
     },
     pos2, vec2,
 };
-use windows::Win32::System::Console::FreeConsole;
 
 use crate::Options;
 
@@ -42,14 +42,6 @@ const METER_MIN_DB: f64 = -80.0;
 const COVER_SIZE: f32 = 48.0;
 /// Abstand, in dem das offene Anwendungsmenü aktualisiert wird.
 const MENU_REFRESH: Duration = Duration::from_secs(2);
-
-/// Löst das Programm vom Terminal, damit ein Strg+C dort nicht das Fenster
-/// mitten in der Aufnahme beendet. Vor Windows 11 24H2 schließt das auch die
-/// beim Doppelklick geöffnete Konsole.
-pub fn detach_console() {
-    // Ohne Konsole schlägt der Aufruf fehl. Dann ist nichts zu tun.
-    let _ = unsafe { FreeConsole() };
-}
 
 pub fn show_error(result: Result<()>) {
     if let Err(err) = result {
@@ -143,7 +135,7 @@ impl App {
             (None, _) if !self.config.apps.is_empty() && self.status.active_apps.is_empty() => {
                 "Keine der gewählten Anwendungen läuft.".to_owned()
             }
-            (None, _) => "Kein Titel von Windows gemeldet".to_owned(),
+            (None, _) => "Kein Titel gemeldet".to_owned(),
         };
         ui.scope(|ui| {
             if self.cover.is_some() {
@@ -302,9 +294,9 @@ impl App {
             ui.label("Zielordner:");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("Öffnen").clicked() {
-                    // Der Explorer zeigt einen fehlenden Ordner sonst nicht an.
+                    // Ein fehlender Ordner lässt sich sonst nicht anzeigen.
                     let _ = std::fs::create_dir_all(&folder);
-                    let _ = std::process::Command::new("explorer").arg(&folder).spawn();
+                    let _ = open_folder(&folder);
                 }
                 if ui.button("Ändern ...").clicked()
                     && let Some(picked) =
@@ -363,7 +355,7 @@ impl App {
                     "0 = beste Qualität, 9 = kleinste Datei.",
                     Slider::new(&mut config.mp3_quality, 0..=9),
                 );
-                let hint = "Bild, das Windows zum Titel anzeigt, in die MP3 einbetten.";
+                let hint = "Bild, das das System zum Titel anzeigt, in die MP3 einbetten.";
                 ui.label("Cover").on_hover_text(hint);
                 ui.checkbox(&mut config.embed_cover, "In die MP3 einbetten")
                     .on_hover_text(hint);

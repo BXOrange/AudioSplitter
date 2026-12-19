@@ -1,7 +1,7 @@
-//! WASAPI-Loopback: nimmt auf, was das Standard-Ausgabegerät abspielt.
+//! Format und Begleitdaten der Rohaufnahme, Titelabfrage während der Aufnahme.
 
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::BTreeSet,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
@@ -13,88 +13,16 @@ use std::{
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use wasapi::{AudioCaptureClient, AudioClient, Direction, SampleType, StreamMode, WaveFormat};
-use windows::Win32::System::SystemInformation::GetLocalTime;
 
-use crate::metadata::{MetadataSource, SmtcSource, Timeline};
+pub use crate::platform::{LoopbackStream, local_timestamp};
+use crate::{
+    metadata::{MetadataSource, Timeline},
+    platform::{self, TitleSource},
+};
 
 pub const CHANNELS: u16 = 2;
-/// Streams einzelner Anwendungen haben kein Geräteformat, Windows rechnet um.
+/// Streams einzelner Anwendungen haben kein Geräteformat, das System rechnet um.
 pub const APP_SAMPLE_RATE: u32 = 48_000;
-/// Puffer von 1 s, damit kurze Verzögerungen beim Schreiben nichts verlieren.
-const BUFFER_HNS: i64 = 10_000_000;
-
-/// Laufender Loopback-Stream, f32 Stereo in der Samplerate des Geräts.
-/// Darf nur in dem Thread benutzt werden, der ihn geöffnet hat.
-pub struct LoopbackStream {
-    client: AudioClient,
-    capture: AudioCaptureClient,
-    pub sample_rate: u32,
-}
-
-impl LoopbackStream {
-    pub fn open() -> Result<Self> {
-        wasapi::initialize_mta()
-            .ok()
-            .context("COM kann nicht initialisiert werden")?;
-        // Render-Gerät plus Capture-Stream ergibt Loopback. Der Stream folgt
-        // einem Wechsel des Standardgeräts.
-        let client = AudioClient::new_default_device_client(Direction::Render)
-            .context("Kein Standard-Ausgabegerät gefunden")?;
-        let sample_rate = client.get_mixformat()?.get_samplespersec();
-        Self::start(client, sample_rate)
-    }
-
-    fn start(mut client: AudioClient, sample_rate: u32) -> Result<Self> {
-        let format = WaveFormat::new(
-            32,
-            32,
-            SampleType::Float,
-            sample_rate as usize,
-            CHANNELS as usize,
-            None,
-        );
-        let mode = StreamMode::PollingShared {
-            autoconvert: true,
-            buffer_duration_hns: BUFFER_HNS,
-        };
-        client
-            .initialize_client(&format, Direction::Capture, mode, None)
-            .context("Loopback-Stream kann nicht geöffnet werden")?;
-        let capture = client.get_audiocaptureclient()?;
-        client.start_stream()?;
-        Ok(Self {
-            client,
-            capture,
-            sample_rate,
-        })
-    }
-
-    /// Hört nur den Prozess `pid` und seine Kindprozesse mit.
-    pub fn open_app(pid: u32) -> Result<Self> {
-        wasapi::initialize_mta()
-            .ok()
-            .context("COM kann nicht initialisiert werden")?;
-        let client = AudioClient::new_application_loopback_client(pid, true)?;
-        Self::start(client, APP_SAMPLE_RATE)
-    }
-
-    /// Hängt alle bereitstehenden Pakete an `out` an und liefert deren Anzahl.
-    pub fn read_available(&self, out: &mut VecDeque<u8>) -> Result<usize> {
-        let mut packets = 0;
-        while self.capture.get_next_packet_size()?.unwrap_or(0) > 0 {
-            self.capture.read_from_device_to_deque(out)?;
-            packets += 1;
-        }
-        Ok(packets)
-    }
-}
-
-impl Drop for LoopbackStream {
-    fn drop(&mut self) {
-        let _ = self.client.stop_stream();
-    }
-}
 
 /// Alles, was zum Auswerten der Rohdatei nötig ist.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -134,16 +62,7 @@ pub fn decode(bytes: &[u8]) -> Vec<f32> {
     samples.iter().map(|b| f32::from_le_bytes(*b)).collect()
 }
 
-/// Lokale Zeit, tauglich für Dateinamen: `2026-12-19 14-30-05`.
-pub fn local_timestamp() -> String {
-    let t = unsafe { GetLocalTime() };
-    format!(
-        "{:04}-{:02}-{:02} {:02}-{:02}-{:02}",
-        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
-    )
-}
-
-pub(crate) fn spawn_smtc_poller(
+pub(crate) fn spawn_title_poller(
     interval: Duration,
     sr: u32,
     frames: &Arc<AtomicU64>,
@@ -154,11 +73,11 @@ pub(crate) fn spawn_smtc_poller(
     let (frames, timeline, finished) = (frames.clone(), timeline.clone(), finished.clone());
     thread::spawn(move || {
         // Ein Fehler hier zeigt sich gleich darauf beim Öffnen der Quelle.
-        let _ = wasapi::initialize_mta();
-        let source = match SmtcSource::new(Box::new(selected)) {
+        let _ = platform::init_thread();
+        let source = match TitleSource::new(Box::new(selected)) {
             Ok(source) => source,
             Err(err) => {
-                eprintln!("Titelabfrage nicht verfügbar: {err}");
+                eprintln!("Titelabfrage nicht verfügbar: {err:#}");
                 return;
             }
         };

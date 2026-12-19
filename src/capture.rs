@@ -8,11 +8,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use crate::{
     apps,
     mixer::Mixer,
+    platform,
     recorder::{APP_SAMPLE_RATE, CHANNELS, LoopbackStream, decode},
 };
 
@@ -48,9 +49,7 @@ impl Capture {
     /// Ohne gewählte Anwendungen wird alles aufgenommen. Der Aufruf und `run`
     /// müssen im selben Thread stattfinden.
     pub fn open(selected: &BTreeSet<String>) -> Result<Self> {
-        wasapi::initialize_mta()
-            .ok()
-            .context("COM kann nicht initialisiert werden")?;
+        platform::init_thread()?;
         let everything = selected.is_empty();
         let mut sources = Vec::new();
         let mut sample_rate = APP_SAMPLE_RATE;

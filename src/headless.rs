@@ -15,16 +15,8 @@ use audio_splitter::{
     apps::display_name,
     engine::{Engine, HistoryEntry, Outcome, Phase, Status, clock},
 };
-use windows::Win32::System::Console::AllocConsole;
 
 const REFRESH: Duration = Duration::from_millis(100);
-
-/// Öffnet eine Konsole, falls keine da ist, etwa beim Start über eine
-/// Verknüpfung. Sonst liefe die Aufnahme unsichtbar und ohne Strg+C.
-pub fn ensure_console() {
-    // Schlägt fehl, wenn schon eine Konsole vorhanden ist. Dann ist nichts zu tun.
-    let _ = unsafe { AllocConsole() };
-}
 
 pub fn run(mut engine: Engine) -> Result<()> {
     let stop = Arc::new(AtomicBool::new(false));

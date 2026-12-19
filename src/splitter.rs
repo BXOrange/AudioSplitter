@@ -2,7 +2,6 @@
 
 use std::{
     io::{self, ErrorKind, Read},
-    os::windows::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
     thread,
@@ -10,7 +9,10 @@ use std::{
 
 use anyhow::{Context, Error, Result, anyhow, bail, ensure};
 
-use crate::silence::Gap;
+use crate::{
+    platform::{self, FFMPEG_INSTALL},
+    silence::Gap,
+};
 
 /// Ausschnitt der Aufnahme in Sekunden.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,12 +47,9 @@ pub fn plan_segments(
     segments
 }
 
-/// Verhindert, dass aus der GUI heraus ein Konsolenfenster aufblitzt.
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
 fn ffmpeg_command(ffmpeg: &str) -> Command {
     let mut command = Command::new(ffmpeg);
-    command.creation_flags(CREATE_NO_WINDOW);
+    platform::hide_console(&mut command);
     command
 }
 
@@ -72,9 +71,9 @@ pub fn check_ffmpeg(ffmpeg: &str) -> Result<()> {
 
 fn spawn_error(ffmpeg: &str, err: io::Error) -> Error {
     match err.kind() {
-        ErrorKind::NotFound => anyhow!(
-            "ffmpeg wurde nicht gefunden ({ffmpeg}). Installation: winget install Gyan.FFmpeg"
-        ),
+        ErrorKind::NotFound => {
+            anyhow!("ffmpeg wurde nicht gefunden ({ffmpeg}). Installation: {FFMPEG_INSTALL}")
+        }
         _ => anyhow!(err).context("ffmpeg kann nicht gestartet werden"),
     }
 }
@@ -210,7 +209,7 @@ mod tests {
     #[test]
     fn missing_ffmpeg_names_the_install_command() {
         let err = check_ffmpeg("gibt-es-nicht").unwrap_err();
-        assert!(err.to_string().contains("winget install"));
+        assert!(err.to_string().contains(FFMPEG_INSTALL));
     }
 
     #[test]

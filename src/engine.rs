@@ -24,7 +24,7 @@ use crate::{
     live::{LiveSplitter, Track, TrackSink},
     metadata::{Timeline, TitleAssigner},
     pipeline::{export, fallback_track},
-    recorder::{CHANNELS, RecordingMeta, local_timestamp, spawn_smtc_poller},
+    recorder::{CHANNELS, RecordingMeta, local_timestamp, spawn_title_poller},
     splitter::{Segment, check_ffmpeg},
     tagger::{Tags, TrackInfo, unique_path},
 };
@@ -237,7 +237,7 @@ fn listen(shared: &Arc<Shared>, stop: &AtomicBool, writer: &mut TrackWriter) -> 
     let timeline = Arc::default();
     let poll = Duration::from_millis(shared.config().smtc_poll_ms);
     let poller_shared = shared.clone();
-    spawn_smtc_poller(poll, sr, &frames, &timeline, &finished, move || {
+    spawn_title_poller(poll, sr, &frames, &timeline, &finished, move || {
         poller_shared.config().apps
     });
     writer.sample_rate = sr;

@@ -125,6 +125,10 @@ Siehe Verifikation. Danach `cargo build --release` und eine kurze README mit Ins
 - Pro Stück zählt das erste Bild. Ein vom vorherigen Stück übernommenes zählt nur, wenn kein anderes kommt.
 - Abschaltbar mit `embed_cover`, Anzeige neben dem Titel.
 
+### Phase 11: Plattformen trennen (nachträglich ergänzt)
+- Aller Windows-Code liegt in `src/platform/windows/`, das Verhalten bleibt gleich.
+- `src/platform/macos/` ist ein Platzhalter mit denselben Namen. Die offenen Schritte stehen dort in `mod.rs`.
+
 ## Verifikation
 
 1. **Automatisch:** `cargo test` und clippy ohne Fehler. `tests/pipeline.rs` baut 3 × 20 s Ton mit 3 s Stille und erwartet drei getaggte MP3s von je ca. 20–21 s.
