@@ -134,6 +134,11 @@ See Verification. Then `cargo build --release` and a short README with installat
 - Can be set with `language` in `config.toml` or in the window, where it takes effect immediately.
 - Documentation and the comments in `config.toml` are in English.
 
+### Phase 13: Split at title changes (added later)
+- `split_mode` in `config.toml` or in the window: `silence` as before, or `title`.
+- `live.rs` keeps the last seconds in memory and cuts at the quietest block within `title_search_s` around the reported change. The sound after it goes to the next track.
+- In title mode, silence only splits while no title is reported. Otherwise a stopped player would be recorded forever.
+
 ## Verification
 
 1. **Automatic:** `cargo test` and clippy without errors. `tests/pipeline.rs` builds 3 × 20 s of tone with 3 s of silence and expects three tagged MP3s of about 20–21 s each.
@@ -146,5 +151,5 @@ Steps 2 to 4 play audible sound; other audio sources must be muted.
 
 ## Limits
 
-- Splitting only happens at silence. Tracks that blend into each other stay one file.
+- With `split_mode = "silence"`, tracks that blend into each other stay one file. With `"title"`, the cut between them is only as exact as the reported title.
 - Long pauses within a track split it; the second part gets the fallback name. A higher `min_gap_s` helps.

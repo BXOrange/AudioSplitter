@@ -11,6 +11,30 @@ use toml::Value;
 
 use crate::{apps, i18n::Language, tr};
 
+/// Größter erlaubter Wert für `title_search_s`. So viel Ton bleibt doppelt im Speicher.
+pub const MAX_TITLE_SEARCH_S: f64 = 10.0;
+
+/// Woran geschnitten wird, Einstellung `split_mode`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SplitMode {
+    #[default]
+    Silence,
+    /// Beim Wechsel des gemeldeten Titels. Stille schneidet nur, solange keiner
+    /// gemeldet wird.
+    Title,
+}
+
+impl SplitMode {
+    /// Schreibweise in `config.toml`.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Silence => "silence",
+            Self::Title => "title",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -18,6 +42,8 @@ pub struct Config {
     pub out_dir: String,
     /// Programmnamen wie `spotify.exe`. Leer heißt: alles aufnehmen.
     pub apps: BTreeSet<String>,
+    pub split_mode: SplitMode,
+    pub title_search_s: f64,
     pub threshold_db: f64,
     pub min_gap_s: f64,
     pub block_ms: u32,
@@ -35,6 +61,8 @@ impl Default for Config {
             language: Language::Auto,
             out_dir: "aufnahmen".into(),
             apps: BTreeSet::new(),
+            split_mode: SplitMode::Silence,
+            title_search_s: 2.0,
             threshold_db: -45.0,
             min_gap_s: 2.0,
             block_ms: 50,
@@ -102,6 +130,10 @@ language = {}
 out_dir = {}
 # Record only these applications, e.g. [\"spotify.exe\"]. Empty = all
 apps = {}
+# Where to split: \"silence\" or \"title\" (when the reported title changes; silence then only splits while no title is reported)
+split_mode = {}
+# With \"title\": split at the quietest point within this time before and after the change (seconds)
+title_search_s = {}
 # Levels below this threshold count as silence (dBFS, RMS per block)
 threshold_db = {}
 # Minimum length of a gap that splits the recording (seconds)
@@ -124,6 +156,8 @@ ffmpeg_path = {}
             text(self.language.code()),
             text(&self.out_dir),
             Value::Array(self.apps.iter().map(|app| text(app)).collect()),
+            text(self.split_mode.code()),
+            number(self.title_search_s),
             number(self.threshold_db),
             number(self.min_gap_s),
             self.block_ms,
@@ -139,6 +173,13 @@ ffmpeg_path = {}
     fn parse(text: &str) -> Result<Self> {
         let mut config: Self = toml::from_str(text)?;
         config.apps = apps::normalize_all(&config.apps);
+        ensure!(
+            (0.0..=MAX_TITLE_SEARCH_S).contains(&config.title_search_s),
+            tr!(
+                "title_search_s must be between 0 and {MAX_TITLE_SEARCH_S}",
+                "title_search_s muss zwischen 0 und {MAX_TITLE_SEARCH_S} liegen"
+            )
+        );
         ensure!(
             config.threshold_db < 0.0,
             tr!(
@@ -212,11 +253,13 @@ mod tests {
             apps: ["spotify.exe".into(), "vlc.exe".into()].into(),
             keep_silence_s: 0.1 + 0.2,
             language: Language::De,
+            split_mode: SplitMode::Title,
             ..Config::default()
         };
         let reloaded = Config::parse(&config.to_toml()).unwrap();
         assert_eq!(reloaded.out_dir, config.out_dir);
         assert_eq!(reloaded.apps, config.apps);
+        assert_eq!(reloaded.split_mode, SplitMode::Title);
         assert_eq!(reloaded.language, config.language);
         assert_eq!(reloaded.keep_silence_s, 0.3);
     }
@@ -245,6 +288,9 @@ mod tests {
         assert!(Config::parse("min_gap = 1.5").is_err());
         assert!(Config::parse("threshold_db = 3.0").is_err());
         assert!(Config::parse("block_ms = 0").is_err());
+        assert!(Config::parse("split_mode = \"titel\"").is_err());
+        assert!(Config::parse("title_search_s = -1.0").is_err());
+        assert!(Config::parse("title_search_s = 60.0").is_err());
         assert!(Config::parse(r#"language = "fr""#).is_err());
     }
 }

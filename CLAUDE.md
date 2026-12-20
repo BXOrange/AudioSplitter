@@ -1,6 +1,6 @@
 # audio-splitter
 
-Records the system output via WASAPI loopback, splits it at silence, encodes to MP3 and tags it with titles from the Windows media controls (SMTC). Plan and phases: `PLAN.md`.
+Records the system output via WASAPI loopback, splits it at silence or title changes, encodes to MP3 and tags it with titles from the Windows media controls (SMTC). Plan and phases: `PLAN.md`.
 
 ## Scope
 
@@ -22,6 +22,7 @@ The tool only records what is played on the user's own computer and is meant for
 - macOS is a placeholder so far: it compiles but does not record. Open steps: `src/platform/macos/mod.rs`.
 - The language is a global setting (`i18n::apply`), English unless set. Tests therefore see English texts and must not change it.
 - The window and `--headless` record through the same `engine` and split continuously (`live`). `silence` and `pipeline::process` only split leftover raw files (`process`).
+- `split_mode = "title"`: titles arrive early or late, so `live` cuts at the quietest block around the change. The raw file of the old track then already contains the start of the next one; `finish` truncates it.
 - The program is a console application. `app.manifest` prevents the console window on double-click, `build.rs` embeds it.
 - `src/icon.rs` draws the icon for the window and the EXE. `build.rs` includes the file too, so it may only use the standard library.
 - The GUI rewrites `config.toml` completely. Add new entries and their comments to `Config::to_toml` as well.

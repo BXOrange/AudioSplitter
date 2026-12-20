@@ -247,7 +247,10 @@ fn listen(shared: &Arc<Shared>, stop: &AtomicBool, writer: &mut TrackWriter) -> 
     let mut splitter = LiveSplitter::new(CHANNELS, sr);
     let selected = || shared.config().apps;
     let captured = capture.run(selected, &frames, stop, |update| {
-        splitter.push(update.samples, &shared.config(), writer)?;
+        let config = shared.config();
+        let title = lock(&timeline).latest().cloned();
+        splitter.observe_title(title.as_ref(), &config);
+        splitter.push(update.samples, &config, writer)?;
         let (title, cover) = {
             let timeline = lock(&timeline);
             (timeline.latest().cloned(), timeline.latest_cover().cloned())
@@ -358,12 +361,22 @@ impl TrackSink for TrackWriter {
             .open
             .take()
             .context(tr!("No track is open", "Kein Stück geöffnet"))?;
-        file.into_inner()
+        let file = file
+            .into_inner()
             .map_err(|err| err.into_error())
             .context(tr!(
                 "Cannot save the recording",
                 "Aufnahme kann nicht gespeichert werden"
             ))?;
+        // Was schon zum nächsten Stück gehört, soll auch `process` nicht finden.
+        let seconds = track.segment.end_s - track.segment.start_s;
+        let frames = (seconds * f64::from(meta.sample_rate)).round() as u64;
+        let frame_bytes = u64::from(meta.channels) * size_of::<f32>() as u64;
+        file.set_len(frames * frame_bytes).context(tr!(
+            "Cannot save the recording",
+            "Aufnahme kann nicht gespeichert werden"
+        ))?;
+        drop(file);
 
         if track.audible_s < config.min_segment_s {
             lock(&self.timeline).forget_before(track.segment.end_s);
@@ -395,7 +408,7 @@ impl TrackSink for TrackWriter {
             track: title.unwrap_or_else(|| fallback_track(self.number, &meta.started)),
             cover: cover.filter(|_| config.embed_cover),
             number: self.number,
-            seconds: track.segment.end_s - track.segment.start_s,
+            seconds,
             raw,
             meta,
             config: config.clone(),
@@ -478,6 +491,7 @@ fn remove_raw(raw: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::SplitMode;
 
     const SR: u32 = 8_000;
 
@@ -559,6 +573,38 @@ mod tests {
         let out = dir.path().join("aufnahmen");
         assert!(out.join("Eigener.mp3").exists());
         assert!(out.join("SMTC 2.mp3").exists());
+    }
+
+    #[test]
+    fn title_changes_name_seamless_tracks() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            split_mode: SplitMode::Title,
+            min_segment_s: 2.0,
+            ..Config::default()
+        };
+        let shared = Engine::new(config.clone(), &dir.path().join("config.toml"), vec![]).shared;
+        let (jobs, queue) = mpsc::channel::<Job>();
+        let mut writer = TrackWriter::new(shared.clone(), jobs);
+        writer.sample_rate = SR;
+        let mut splitter = LiveSplitter::new(CHANNELS, SR);
+        for (at_s, title) in [(0.0, "Eins"), (6.0, "Zwei"), (12.0, "Drei")] {
+            let title = TrackInfo::from_title(title);
+            lock(&writer.timeline).record(at_s, Some(title.clone()));
+            splitter.observe_title(Some(&title), &config);
+            let samples: Vec<f32> = (0..6 * SR * u32::from(CHANNELS))
+                .map(|n| (n as f32 * 0.1).sin() * 0.5)
+                .collect();
+            splitter.push(&samples, &config, &mut writer).unwrap();
+        }
+        splitter.finish(&config, &mut writer).unwrap();
+        drop(writer);
+        queue.iter().for_each(|job| job.run(&shared));
+        let out = dir.path().join("aufnahmen");
+        for name in ["Eins.mp3", "Zwei.mp3", "Drei.mp3"] {
+            assert!(out.join(name).exists(), "{name}");
+        }
+        assert_eq!(out.read_dir().unwrap().count(), 3);
     }
 
     #[test]

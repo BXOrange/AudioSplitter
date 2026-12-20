@@ -25,8 +25,8 @@ use clap::{Args, Parser, Subcommand};
     version,
     args_conflicts_with_subcommands = true,
     about = tr!(
-        "Records the system output, splits it at silence and saves tagged MP3s. Opens the window if no arguments are given",
-        "Nimmt die Systemausgabe auf, schneidet an Stille und speichert getaggte MP3s. Ohne Angaben öffnet sich das Fenster"
+        "Records the system output, splits it at silence or title changes and saves tagged MP3s. Opens the window if no arguments are given",
+        "Nimmt die Systemausgabe auf, schneidet an Stille oder bei Titelwechsel und speichert getaggte MP3s. Ohne Angaben öffnet sich das Fenster"
     )
 )]
 struct Cli {

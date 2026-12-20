@@ -4,6 +4,10 @@ language = "auto"
 out_dir = "aufnahmen"
 # Record only these applications, e.g. ["spotify.exe"]. Empty = all
 apps = []
+# Where to split: "silence" or "title" (when the reported title changes; silence then only splits while no title is reported)
+split_mode = "silence"
+# With "title": split at the quietest point within this time before and after the change (seconds)
+title_search_s = 2.0
 # Levels below this threshold count as silence (dBFS, RMS per block)
 threshold_db = -45.0
 # Minimum length of a gap that splits the recording (seconds)

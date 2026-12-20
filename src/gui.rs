@@ -10,7 +10,7 @@ use std::{
 use anyhow::{Result, anyhow};
 use audio_splitter::{
     apps::{self, Overview, display_name},
-    config::Config,
+    config::{Config, MAX_TITLE_SEARCH_S, SplitMode},
     cover::Cover,
     engine::{Engine, Outcome, Phase, Status, clock},
     i18n::{self, Language},
@@ -346,6 +346,20 @@ impl App {
             .num_columns(2)
             .spacing([12.0, 6.0])
             .show(ui, |ui| {
+                let hint = tr!(
+                    "Title change also separates tracks that blend into each other. The application has to report titles; without one, silence splits.",
+                    "Titelwechsel trennt auch Stücke, die ineinander übergehen. Die Anwendung muss dafür Titel melden, ohne Titel trennt Stille."
+                );
+                ui.label(tr!("Split at", "Trennen bei"))
+                    .on_hover_text(hint.as_str());
+                ui.horizontal(|ui| {
+                    let mode = &mut config.split_mode;
+                    ui.radio_value(mode, SplitMode::Silence, tr!("Silence", "Stille"))
+                        .on_hover_text(hint.as_str());
+                    ui.radio_value(mode, SplitMode::Title, tr!("Title change", "Titelwechsel"))
+                        .on_hover_text(hint.as_str());
+                });
+                ui.end_row();
                 let mut row = |label: &str, hint: &str, slider: Slider<'_>| {
                     ui.label(label).on_hover_text(hint);
                     ui.add(slider).on_hover_text(hint);
@@ -371,6 +385,18 @@ impl App {
                         .step_by(0.1)
                         .suffix(" s"),
                 );
+                if config.split_mode == SplitMode::Title {
+                    row(
+                        &tr!("Search around title change", "Suche um Titelwechsel"),
+                        &tr!(
+                            "Titles are reported a little early or late. The split is made at the quietest point within this time before and after.",
+                            "Titel werden etwas zu früh oder zu spät gemeldet. Geschnitten wird an der leisesten Stelle in dieser Zeit davor und danach."
+                        ),
+                        Slider::new(&mut config.title_search_s, 0.0..=MAX_TITLE_SEARCH_S)
+                            .step_by(0.1)
+                            .suffix(" s"),
+                    );
+                }
                 row(
                     &tr!("Minimum length", "Mindestlänge"),
                     &tr!(

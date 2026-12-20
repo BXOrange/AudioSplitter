@@ -1,6 +1,6 @@
 # audio-splitter
 
-Records whatever your Windows computer is playing, splits the recording at silence and saves each track as an MP3 with title, artist and album.
+Records whatever your Windows computer is playing, splits the recording at silence or when the title changes, and saves each track as an MP3 with title, artist and album.
 
 Only for material you own or have licensed. The tool does not circumvent copy protection.
 
@@ -104,6 +104,24 @@ audio-splitter process ".\aufnahmen\aufnahme 2026-01-31 20-15-00.f32"
 
 If you record everything, mute other sound sources first, including system sounds. The track in progress is stored as a raw recording in the output folder (about 1.4 GB per hour) and deleted once it has been saved as an MP3.
 
+## Where to split
+
+Under **Split at** in the window settings, or with `split_mode` in `config.toml`, you choose what separates the tracks. You can switch at any time, even during a recording.
+
+| Value | Splits |
+|---|---|
+| `"silence"` | after `min_gap_s` of silence (default) |
+| `"title"` | when the app reports a new title |
+
+With `"title"`:
+
+- Tracks that blend into each other are separated too, and quiet passages do not split a track.
+- Apps report the title a little early or late. The split is therefore made at the quietest point up to `title_search_s` before or after the change. If tracks blend without a pause, it can be off by that much.
+- While no title is reported, for example because playback is paused or the app does not provide any, silence splits as usual.
+- If the same track repeats, the title does not change and everything stays in one file.
+
+`process` always splits at silence.
+
 ## Titles
 
 Titles come from the Windows media controls. If the volume flyout shows no title during playback, the app does not provide any. Titles of paused apps are ignored. The track is then called `Track 01 <start time>`, and also if the title has not changed since the previous track.
@@ -118,7 +136,7 @@ All thresholds are in `config.toml`, with comments. The program uses the file gi
 
 - Tracks are split in the middle: increase `min_gap_s`.
 - Pauses with noise are not detected: increase `threshold_db`, e.g. to `-40.0`.
-- Tracks that blend into each other stay one file.
+- Tracks that blend into each other stay one file: set `split_mode` to `"title"`.
 
 ## License
 
